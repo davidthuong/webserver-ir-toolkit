@@ -1,0 +1,14 @@
+--- detect: xor-script-injector.php
+<?php ?>
+<script>
+var _k = atob("a2V5"), _d = atob("ZGF0YQ=="), _s = "";
+for (var _i = 0; _i < _d.length; _i++) {
+  _s += String.fromCharCode(_d.charCodeAt(_i) ^ _k.charCodeAt(_i % 4));
+}
+var _el = document.createElement("script");
+_el.textContent = _s;
+document.documentElement.appendChild(_el);
+</script>
+--- detect: builtin-name-obfuscation.js
+var _a = RegExp.name[0] + Array.name[1] + Boolean.name[2];
+--- end
