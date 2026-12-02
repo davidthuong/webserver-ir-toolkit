@@ -3,8 +3,13 @@
 *.sh    text eol=lf
 *.md    text eol=lf
 .gitignore text eol=lf
+.gitattributes text eol=lf
 
 # CI: chạy trên runner Linux, bắt buộc LF
 *.yml   text eol=lf
 CODEOWNERS text eol=lf
 *.yaml text eol=lf
+
+# Signature data and inert fixture blocks must also survive Windows checkout as LF
+*.sig text eol=lf
+*.fixture text eol=lf

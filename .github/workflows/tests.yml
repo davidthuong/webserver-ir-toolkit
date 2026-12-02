@@ -73,6 +73,11 @@ jobs:
           done
           exit $rc
 
+      - name: signature build is current
+        run: >
+          bash .github/scripts/run-and-annotate.sh "signature build / runner"
+          bash tools/build-signatures.sh --check
+
       # sudo, because that is how the scanner is run in the field and several
       # sections read paths only root can. -E keeps IR_TEST_TIMEOUT.
       - name: read-only guarantee
@@ -131,6 +136,11 @@ jobs:
             -v "$PWD:/src:ro" "$IMAGE" sleep infinity
           docker exec lab bash -c "$SETUP"
           docker exec lab bash -c 'echo "bash $BASH_VERSION"; grep --version | head -n 1; cat /etc/os-release | head -n 2'
+
+      - name: signature build is current
+        run: >
+          bash .github/scripts/run-and-annotate.sh "signature build / $IMAGE"
+          docker exec lab bash /src/tools/build-signatures.sh --check
 
       - name: read-only guarantee
         run: >

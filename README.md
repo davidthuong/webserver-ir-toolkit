@@ -193,15 +193,17 @@ more than any pattern. Method, per-source numbers and caveats: [ROADMAP.md](ROAD
 The clean corpus is what keeps the patterns honest. It exposed eight false positives in the
 previous set — `is_email(` read as `mail(`, `$this->_exec(` as `exec(`, a `TimeZoneHelper` class
 as the Zone-H defacement archive — each now fixed and pinned by a clean fixture in
-`tools/test-signatures.sh`.
+`signatures/`.
 
 Two-step shells that split the input and its use across statements
 (`$f = $_POST['a']; $f($_POST['b']);`, or `$c = $_POST['c']; system($c);`) are caught by
 requiring both halves in the same file rather than by a single-line pattern.
 
-**If you change `$SIG`, re-run that check** — it is one command, and it is checked in:
+**Change signatures in `signatures/`, then build and test** — see
+[SIGNATURES.md](docs/en/SIGNATURES.md) for the format:
 
 ```bash
+bash tools/build-signatures.sh
 bash tools/test-signatures.sh            # patterns, plus the scanner end to end
 bash tools/test-signatures.sh --patterns-only   # off a Linux host
 ```
