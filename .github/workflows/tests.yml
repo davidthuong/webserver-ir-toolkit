@@ -28,6 +28,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Static analysis at warning severity and above. The version is pinned and
+  # checksummed rather than taken from the runner image, because a different
+  # shellcheck reports different findings and the inline disables would stop
+  # matching. A finding is silenced only where the code is intentional, inline,
+  # with a one-line reason -- never in bulk.
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SC_VERSION: v0.10.0
+      SC_SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: install shellcheck ${{ env.SC_VERSION }}
+        run: |
+          curl -fsSL -o /tmp/sc.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/$SC_VERSION/shellcheck-$SC_VERSION.linux.x86_64.tar.xz"
+          echo "$SC_SHA256  /tmp/sc.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/sc.tar.xz -C /tmp
+          /tmp/shellcheck-$SC_VERSION/shellcheck --version
+
+      - name: shellcheck -S warning
+        run: >
+          /tmp/shellcheck-$SC_VERSION/shellcheck -S warning
+          webshell-triage.sh tools/*.sh .github/scripts/*.sh scripts/*.sh
+
   runner:
     name: ubuntu runner (host, as root)
     runs-on: ubuntu-latest
@@ -40,7 +68,7 @@ jobs:
       - name: every script parses
         run: |
           rc=0
-          for f in webshell-triage.sh tools/*.sh .github/scripts/*.sh; do
+          for f in webshell-triage.sh tools/*.sh .github/scripts/*.sh scripts/*.sh; do
             bash -n "$f" || rc=1
           done
           exit $rc
