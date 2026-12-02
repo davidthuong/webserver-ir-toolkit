@@ -101,8 +101,13 @@ trong vụ sự cố, phần lớn backdoor và đường vào lại nằm ở �
 móc, và là đầu vào cho mọi câu hỏi "cái này có dính lỗ hổng không". Bản thân dữ liệu lỗ hổng
 nằm ngoài phạm vi — xem mục không làm.
 
-**Xuất định dạng máy đọc được.** Chế độ `--json` để đưa phát hiện vào hệ thống ticket hoặc so
-sánh giữa các lần chạy. Report hiện chỉ dành cho người đọc.
+**Xuất định dạng máy đọc được — đã triển khai, phủ finding một phần.** `--json FILE`
+xuất JSON Lines với run/summary, trạng thái đủ 20 section và finding cho section
+5, 6, 7, 8, 9, 12, 16, 17. Section 6 có ID signature được phát hành; kiểm tra tùy chọn
+có bản ghi khả năng chạy rõ ràng. Xem [JSON.md](JSON.md). Phủ finding cho
+1, 2, 2B, 3, 4, 5B, 10, 11, 13, 14, 15, 18 vẫn là việc tiếp theo. CI Phase 2 thêm
+kiểm tra UTF-8/JSON, an toàn ghi và giữ nguyên text khi không bật JSON; không mở rộng
+khẳng định kiểm chứng panel hay thay thế bằng chứng đo lường lịch sử ở trên.
 
 **Baseline ngoài máy.** `tools/baseline.sh` lưu baseline ngay trên máy nó theo dõi, nên kẻ có
 quyền root sửa được cả hai. Công cụ in ra hash của baseline để người vận hành giữ ở nơi khác; đưa

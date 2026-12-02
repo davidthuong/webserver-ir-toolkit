@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in `--json FILE` JSON Lines: exclusive new-file reservation, deferred fd flush,
+  run/summary and all section statuses, stable signature IDs, finding coverage for
+  sections 5/6/7/8/9/12/16/17, explicit optional-check status and truncation markers.
+- Pure-bash UTF-8 JSON escaping tests, strict Python 2.7/3 test-only validation,
+  JSON read-only/refusal assertions, and clean-container no-JSON text-parity checks.
+- Bilingual JSON schema, safety, coverage, stability and run-comparison guidance.
 - Phase 0 groundwork: AGENTS.md, CHANGELOG.md, Code of Conduct, bilingual issue forms,
   PR template, labels script, CODEOWNERS, shellcheck CI job and Dependabot for GitHub Actions.
 - Numbered signature data files with metadata, detect and clean controls, a contributor template,

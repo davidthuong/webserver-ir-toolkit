@@ -78,6 +78,11 @@ jobs:
           bash .github/scripts/run-and-annotate.sh "signature build / runner"
           bash tools/build-signatures.sh --check
 
+      - name: JSON pure helpers (no scanner execution)
+        run: >
+          bash .github/scripts/run-and-annotate.sh "JSON helpers / runner"
+          bash tools/test-json.sh
+
       # sudo, because that is how the scanner is run in the field and several
       # sections read paths only root can. -E keeps IR_TEST_TIMEOUT.
       - name: read-only guarantee
@@ -113,13 +118,13 @@ jobs:
           - image: centos:7
             setup: "true"
           - image: almalinux:8
-            setup: dnf -y -q install findutils diffutils procps-ng iproute hostname gawk
+            setup: dnf -y -q install findutils diffutils procps-ng iproute hostname gawk python3
           - image: almalinux:9
-            setup: dnf -y -q install findutils diffutils procps-ng iproute hostname gawk
+            setup: dnf -y -q install findutils diffutils procps-ng iproute hostname gawk python3
           - image: debian:12
-            setup: apt-get update -qq && apt-get install -y -qq procps iproute2
+            setup: apt-get update -qq && apt-get install -y -qq procps iproute2 python3
           - image: ubuntu:24.04
-            setup: apt-get update -qq && apt-get install -y -qq procps iproute2
+            setup: apt-get update -qq && apt-get install -y -qq procps iproute2 python3
     env:
       IMAGE: ${{ matrix.image }}
       SETUP: ${{ matrix.setup }}
@@ -127,6 +132,8 @@ jobs:
       # Checked out on the runner and mounted in, not `container:` -- the
       # checkout action needs a newer glibc than CentOS 7 has.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # The repository is mounted read-only: neither test has any business
       # writing next to the code, and this makes that a fact rather than a habit.
@@ -135,12 +142,24 @@ jobs:
           docker run -d --name lab -e IR_TEST_TIMEOUT=600 \
             -v "$PWD:/src:ro" "$IMAGE" sleep infinity
           docker exec lab bash -c "$SETUP"
+          docker exec lab bash -c 'if command -v python3 >/dev/null; then python3 -c "import json"; else python -c "import json"; fi'
           docker exec lab bash -c 'echo "bash $BASH_VERSION"; grep --version | head -n 1; cat /etc/os-release | head -n 2'
 
       - name: signature build is current
         run: >
           bash .github/scripts/run-and-annotate.sh "signature build / $IMAGE"
           docker exec lab bash /src/tools/build-signatures.sh --check
+
+      - name: no-JSON text parity against Phase 1 (clean container)
+        run: |
+          git show 8bc6dbc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase1-scanner.sh'
+          bash .github/scripts/run-and-annotate.sh "text parity / $IMAGE" \
+            docker exec lab bash /src/tools/test-text-parity.sh /opt/phase1-scanner.sh
+
+      - name: JSON pure helpers (including bash 4.2)
+        run: >
+          bash .github/scripts/run-and-annotate.sh "JSON helpers / $IMAGE"
+          docker exec lab bash /src/tools/test-json.sh
 
       - name: read-only guarantee
         run: >

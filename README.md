@@ -7,7 +7,7 @@ webshells — DirectAdmin, Plesk, cPanel, or no panel at all, across Apache, ngi
 OpenLiteSpeed and LiteSpeed Enterprise.
 
 **Nothing in this repository deletes, moves, chmods or edits a single file on the server
-being examined.** The scanner reads and writes one report. Every destructive step is left to
+being examined.** The scanner reads and writes the report, and the JSON file if requested. Every destructive step is left to
 a human who has read the report.
 
 Do not take that on trust — `bash tools/verify-readonly.sh` proves it on your own host.
@@ -63,6 +63,7 @@ Options:
 --days N        window for the "recently modified" checks (default 30)
 --root PATH     RESTRICT the scan to this path; skips auto-detection (repeatable)
 --out FILE      report destination (default /root/triage-<host>-<time>.txt)
+--json FILE     also write JSON Lines to a NEW file (existing files/symlinks refused)
 --checksums     verify WordPress and Joomla core against the official release (slow, best check)
 --http          also fetch each site over the network (section 17, off by default)
 --no-nice       do not lower CPU/IO priority
@@ -79,7 +80,9 @@ determines every mitigation available to you. Then section **5** (persistence), 
 Safe, with one caveat that is about load rather than damage.
 
 **Nothing in any webroot is modified.** No `rm`, `mv`, `chmod`, `chown` or in-place edit. The
-only file written is the report, under `/root`. That guarantee is the reason the script is
+output written is the report (by default under `/root`), and the JSON file if you ask for one.
+JSON is reserved exclusively and written only at the end; an interrupted run may leave it empty.
+Schema, coverage and limitations: [JSON.md](docs/en/JSON.md). That guarantee is the reason the script is
 worth running mid-incident at all, and it is enforced deliberately — see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 

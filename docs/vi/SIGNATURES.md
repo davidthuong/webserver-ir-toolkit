@@ -5,7 +5,9 @@
 ## Sửa dữ liệu, không sửa scanner
 
 Thêm signature bằng cách thêm một file có số thứ tự trong `signatures/`. Công cụ
-build chỉ tạo lại phần heredoc `$SIG` trong `webshell-triage.sh`. Commit cả dữ liệu
+build tạo lại heredoc PATTERNS và danh sách SIGIDS trong `webshell-triage.sh`, cùng
+thứ tự và cùng bỏ bản ghi retired. `--check` kiểm cả hai block, gồm yêu cầu mỗi cặp
+dấu mở/kết thúc đầy đủ xuất hiện đúng một lần. Commit cả dữ liệu
 và scanner đã tạo lại; không sửa heredoc bằng tay. Scanner vẫn là một file bash
 hoàn chỉnh, triển khai độc lập, không cần parser hay dependency mới lúc chạy.
 Đây là thao tác **lúc build** trên repository, không phải thao tác scanner làm
@@ -120,8 +122,10 @@ WSIR-SIG-001  detect 2/2  clean 0/1 flagged
 | `build-signatures.sh --check` | Hợp lệ và khớp scanner | Dữ liệu sai hoặc heredoc được tạo ra bị lệch (in diff khi lệch) | Lỗi môi trường |
 | `test-signatures.sh` (có hoặc không có `--patterns-only`) | PASS | FAIL: pattern phát hành hỏng, không khớp pattern của chính nó, quên build, bỏ sót hoặc báo nhầm mẫu sạch | INCONCLUSIVE: lỗi parse/thiếu dữ liệu, không trích được pattern hoặc không chạy được scanner ở đây |
 
-Layer 2 không đổi: scanner thật phải nêu tên fixture trong **report**, gồm cả
-control chung section 7 và 16. CI kiểm build trước các self-check chỉ đọc trên
+Layer 2 yêu cầu scanner thật nêu tên fixture trong **report**, gồm control chung
+section 7 và 16, đồng thời xuất JSON với đúng `sig_id` riêng của mỗi fixture
+section 6. Test kiểm mọi dòng là UTF-8/JSON hợp lệ, số đếm section và một control
+tên file cần escape độc lập; Python chỉ là dependency kiểm thử. CI kiểm build trước các self-check chỉ đọc trên
 cả sáu môi trường Linux, gồm bash 4.2 của CentOS 7. `--patterns-only` không chứng
 minh gì về layer 2 hay đường dẫn control panel. Ghi đủ số phát hiện/tổng và số
 mẫu sạch bị báo nhầm/tổng trong PR.

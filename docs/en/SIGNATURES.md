@@ -5,7 +5,9 @@
 ## Data, not scanner edits
 
 Add a signature by adding one numbered file under `signatures/`. The build tool
-regenerates only the `$SIG` heredoc in `webshell-triage.sh`. Commit both the data
+regenerates the PATTERNS heredoc and the SIGIDS list in `webshell-triage.sh`, in the
+same order with retired entries skipped in both. `--check` validates both blocks,
+including exactly-one complete delimiter pairs. Commit both the data
 and the generated scanner; do not hand-edit the heredoc. The scanner remains a
 complete, single deployable bash file, with no runtime parser or new dependency.
 This is a **build-time** action on the repository, not something the deployed
@@ -118,8 +120,10 @@ WSIR-SIG-001  detect 2/2  clean 0/1 flagged
 | `build-signatures.sh --check` | Validated and current | Invalid data or generated heredoc drift (diff printed for drift) | Environment problem |
 | `test-signatures.sh` (with or without `--patterns-only`) | PASS | FAIL: broken shipped pattern, own-pattern miss, unbuilt pattern, missed detection or clean false positive | INCONCLUSIVE: parse/missing-data error, extraction failure or scanner unavailable here |
 
-Layer 2 is unchanged: the real scanner must name the fixtures in its **report**,
-including the shared section 7 and 16 controls. CI checks the build before the
+Layer 2 requires the real scanner to name fixtures in its **report**, including
+the shared section 7 and 16 controls, and in JSON with each section 6 fixture's own
+`sig_id`. It also validates every JSON line as strict UTF-8/JSON, section counts,
+and an independent escaped-filename control; Python is a test-only dependency. CI checks the build before the
 read-only self-checks across all six Linux environments, including CentOS 7's
 bash 4.2. `--patterns-only` proves nothing about layer 2 or control-panel paths.
 State both detected/total and clean flagged/total counts in the PR.

@@ -4,11 +4,11 @@
 #  Supports: DirectAdmin, Plesk, cPanel, plain nginx/apache (CentOS/Alma/Ubuntu)
 #
 #  This script NEVER deletes, moves, chmods or edits anything.
-#  It only reads and writes one report file.
+#  It only reads and writes the report, and the JSON file if requested.
 #
 #  RUNNING THIS ON PRODUCTION
 #  Safe to do, with one caveat that is about load, not about damage. Nothing in
-#  the webroot is modified; the only file written is the report, under /root.
+#  the webroot is modified; writes are the report and optional named JSON file.
 #  But the script reads every webroot on the host, so on a shared server the cost
 #  is disk I/O and page-cache pressure -- enough to slow MySQL even though no
 #  write ever happens. Mitigations already built in:
@@ -24,6 +24,7 @@
 #     sudo bash webshell-triage.sh --root /home/user1/domains/site.com/public_html
 #                                                  # --root RESTRICTS to that path only
 #     sudo bash webshell-triage.sh --out /root/report.txt
+#     sudo bash webshell-triage.sh --json /root/findings.jsonl  # NEW file only
 #     sudo bash webshell-triage.sh --checksums     # verify WP packages (slow, best check)
 #     sudo bash webshell-triage.sh --http          # also fetch each site (section 17)
 #     sudo bash webshell-triage.sh --no-nice       # do not lower priority
@@ -48,6 +49,8 @@ fi
 DAYS=30
 EXTRA_ROOTS=()
 OUT=""
+JSON=""             # --json: exclusive new JSON Lines output, flushed at the end
+JSON_NO_NICE=0
 DO_HTTP=0            # --http: fetch each site over the network (off by default)
 DO_SUMS=0            # --checksums: verify WordPress packages (slow, needs network)
 MAXHITS=400          # cap lines per section so the report stays readable
@@ -57,10 +60,15 @@ while [ $# -gt 0 ]; do
     --days)  DAYS="$2"; shift 2 ;;
     --root)  EXTRA_ROOTS+=("$2"); shift 2 ;;
     --out)   OUT="$2"; shift 2 ;;
+    --json)
+      [ "$#" -ge 2 ] && [ -n "${2:-}" ] && [[ "${2:-}" != --* ]] || {
+        echo 'error: --json requires a new file path' >&2; exit 1;
+      }
+      JSON=$2; shift 2 ;;
     --http)  DO_HTTP=1; shift ;;
     --checksums) DO_SUMS=1; shift ;;
-    --no-nice)   shift ;;          # already handled before arg parsing
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    --no-nice)   JSON_NO_NICE=1; shift ;;          # already handled before arg parsing
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1"; exit 1 ;;
   esac
 done
@@ -68,7 +76,39 @@ done
 HOST=$(hostname 2>/dev/null || echo unknown)
 STAMP=$(date +%F-%H%M)
 [ -z "$OUT" ] && OUT="/root/triage-${HOST}-${STAMP}.txt"
-touch "$OUT" 2>/dev/null || OUT="./triage-${HOST}-${STAMP}.txt"
+# Reserve JSON before even touching OUT: a colliding existing report must survive.
+if [ -n "$JSON" ]; then
+  case "$DAYS" in ''|*[!0-9]*) echo 'error: --json requires nonnegative integer --days' >&2; exit 1 ;; esac
+  JSON_DAYS=$DAYS
+  while [[ "$JSON_DAYS" = 0* ]]; do JSON_DAYS=${JSON_DAYS#0}; done
+  JSON_DAYS=${JSON_DAYS:-0}
+  case "$JSON" in */|.|..) echo 'error: --json requires a file basename' >&2; exit 1 ;; esac
+  JPARENT=$(cd -P -- "$(dirname -- "$JSON")" 2>/dev/null && pwd -P) || {
+    echo 'error: JSON parent directory must exist' >&2; exit 1;
+  }
+  [ -w "$JPARENT" ] && [ -x "$JPARENT" ] || {
+    echo 'error: JSON parent directory is not writable/searchable' >&2; exit 1;
+  }
+  JSON="${JPARENT%/}/$(basename -- "$JSON")"
+  if [ -e "$JSON" ] || [ -L "$JSON" ]; then
+    echo 'error: JSON path already exists (symlinks are refused)' >&2; exit 1
+  fi
+  [ "$JSON" != "$(readlink -m -- "$OUT")" ] || {
+    echo 'error: JSON path equals report path' >&2; exit 1;
+  }
+  set -C
+  if ! { exec 9>"$JSON"; } 2>/dev/null; then
+    set +C; echo 'error: cannot exclusively create JSON file' >&2; exit 1
+  fi
+  set +C
+  JSON_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+fi
+if ! touch "$OUT" 2>/dev/null; then
+  OUT="./triage-${HOST}-${STAMP}.txt"
+  if [ -n "$JSON" ] && [ "$JSON" = "$(readlink -m -- "$OUT")" ]; then
+    echo 'error: JSON path equals fallback report path' >&2; exit 1
+  fi
+fi
 
 if [ "$(id -u)" != "0" ]; then
   echo "WARNING: not running as root. Many checks will be incomplete."
@@ -91,6 +131,12 @@ WORK=$(mktemp -d) || exit 1
 trap 'rm -rf "$WORK"' EXIT INT TERM HUP
 ARTIFACTS="$WORK/artifacts"
 : > "$ARTIFACTS"
+if [ -n "$JSON" ]; then
+  JSON_BUF="$WORK/json.buf"; : > "$JSON_BUF" || exit 1
+  JSON_SECTIONS="$WORK/json.sections"; : > "$JSON_SECTIONS" || exit 1
+  JSON_ID=''; JSON_TITLE=''; JSON_STATUS=ran; JSON_REASON=''
+  JSON_RAN=''; JSON_SKIPPED=''; JSON_TOTAL=0
+fi
 
 # Pass-through filter: prints its input unchanged, and records any absolute path
 # it sees. Handles bare paths and "some prefix /abs/path" lines alike.
@@ -103,15 +149,354 @@ art() {
   done
 }
 
+# --- json helpers begin ---
+# Pure bash, byte-oriented UTF-8 validation. LC_ALL is local, including fast path.
+# Write a complete JSON string; callers redirect an entire record in one group.
+json_str() {
+  local LC_ALL=C s="$1" c d out='' i=0 j n b v lo hi good
+  if [[ "$s" != *[!\ -~]* ]]; then
+    s=${s//\\/\\\\}; s=${s//\"/\\\"}
+    printf '"%s"' "$s"
+    return
+  fi
+  n=${#s}
+  while [ "$i" -lt "$n" ]; do
+    c=${s:i:1}; printf -v b '%d' "'$c"
+    case "$b" in
+      34) out+='\"' ;; 92) out+='\\' ;;
+      8) out+='\b' ;; 9) out+='\t' ;; 10) out+='\n' ;;
+      12) out+='\f' ;; 13) out+='\r' ;;
+      *)
+        if [ "$b" -lt 32 ] || [ "$b" -eq 127 ]; then
+          printf -v d '\\u%04x' "$b"; out+=$d
+        elif [ "$b" -lt 128 ]; then out+=$c
+        else
+          v=0; lo=128; hi=191
+          if [ "$b" -ge 194 ] && [ "$b" -le 223 ]; then v=2
+          elif [ "$b" -ge 224 ] && [ "$b" -le 239 ]; then
+            v=3
+            [ "$b" -ne 224 ] || lo=160
+            [ "$b" -ne 237 ] || hi=159
+          elif [ "$b" -ge 240 ] && [ "$b" -le 244 ]; then
+            v=4
+            [ "$b" -ne 240 ] || lo=144
+            [ "$b" -ne 244 ] || hi=143
+          fi
+          good=0
+          if [ "$v" -gt 0 ] && [ "$((i+v))" -le "$n" ]; then
+            good=1
+            for ((j=1; j<v; j++)); do
+              d=${s:i+j:1}; printf -v b '%d' "'$d"
+              if [ "$b" -lt "$lo" ] || [ "$b" -gt "$hi" ]; then good=0; break; fi
+              lo=128; hi=191
+            done
+          fi
+          if [ "$good" -eq 1 ]; then
+            out+=${s:i:v}; i=$((i+v-1))
+          else out+='�'; fi
+        fi ;;
+    esac
+    i=$((i+1))
+  done
+  printf '"%s"' "$out"
+}
+# A durable flag carries failures out of producer/pipeline subshells. Never rely
+# on errexit: production has only set -u, and callers may use if/|| contexts.
+json_error() {
+  echo 'error: JSON bookkeeping or output failed' >&2
+  : > "$WORK/json.error" || return 1
+  return 1
+}
+json_append() {
+  [ -f "$JSON_BUF" ] || { json_error; return 1; }
+  printf '%s\n' "$2" >> "$JSON_BUF" || { json_error; return 1; }
+  printf '.\n' >> "$WORK/json.count.$1" || { json_error; return 1; }
+}
+# Parse only genuine positive N:MATCH output. Diagnostics retain the entire
+# printed report line, including its prefix, and have no invented source line.
+json_parse_hit() {
+  local text=${1#'    hit: '} candidate
+  hline=''; excerpt=$1
+  case "$text" in *:*) candidate=${text%%:*} ;; *) return 0 ;; esac
+  case "$candidate" in ''|0*|*[!0-9]*) return 0 ;; esac
+  hline=$candidate; excerpt=${text#*:}
+}
+# Fixed signature field order is also tested without executing scanner code.
+json_signature() {
+  local line=$2 sid=$4
+  case "$line" in ''|0*|*[!0-9]*) line=''; sid='' ;; esac
+  printf '{"type":"finding","section":"6","check":"signature"' || return 1
+  [ -z "$sid" ] || { printf ',"sig_id":' && json_str "$sid"; } || return 1
+  printf ',"path":' && json_str "$1" || return 1
+  [ -z "$line" ] || printf ',"line":%s' "$line" || return 1
+  printf ',"excerpt":' && json_str "$3" || return 1
+  [ -z "$5" ] || { printf ',"mtime":' && json_str "$5"; } || return 1
+  [ -z "$6" ] || { printf ',"owner":' && json_str "$6"; } || return 1
+  case "$7" in ''|*[!0-9]*) ;; *) printf ',"size":%s' "$7" || return 1 ;; esac
+  [ -z "$8" ] || { printf ',"perm":' && json_str "$8"; } || return 1
+  printf '}\n'
+}
+json_append_signature() {
+  local record
+  record=$(json_signature "$@") || { json_error; return 1; }
+  json_append 6 "$record"
+}
+# One bounded grep per pattern, one attribution per matching source line, even
+# when that line contains many matches. NUL separates filenames from N:content.
+json_attribute() {
+  local p sid apath ahit aline ai afile rc
+  exec 8< "$SIGIDS" || { json_error; return 1; }
+  while IFS= read -r p && IFS= read -r sid <&8; do
+    [ "${#REPORTED[@]}" -gt 0 ] || break
+    grep -nHZE -m 4 -e "$p" -- "${REPORTED[@]}" 2>/dev/null > "$WORK/json.grep"
+    rc=$?
+    [ "$rc" -le 1 ] || { exec 8<&-; json_error; return 1; }
+    while IFS= read -r -d '' apath && IFS= read -r ahit; do
+      aline=${ahit%%:*}
+      case "$aline" in ''|0*|*[!0-9]*) continue ;; esac
+      ai=0
+      for afile in "${REPORTED[@]}"; do
+        ai=$((ai+1))
+        if [ "$afile" = "$apath" ]; then
+          printf '%s %s\n' "$aline" "$sid" >> "$WORK/json.attr.$ai" || {
+            exec 8<&-; json_error; return 1;
+          }
+          break
+        fi
+      done
+    done < "$WORK/json.grep" || { exec 8<&-; json_error; return 1; }
+  done < "$SIG" || { exec 8<&-; json_error; return 1; }
+  exec 8<&-
+}
+# Append one record synchronously. Each pipeline has its own shell; durable WORK
+# counters/markers, not subshell variables, carry its results back to sec().
+json_finding() {
+  local section="$1" check="$2" excerpt="$3" path="${4:-}" truncated=false record LC_ALL=C
+  if [ "${#excerpt}" -gt 200 ]; then excerpt=${excerpt:0:200}; truncated=true; fi
+  record=$(
+    printf '{"type":"finding","section":' && json_str "$section" || exit 1
+    printf ',"check":' && json_str "$check" || exit 1
+    if [ -n "$path" ]; then printf ',"path":' && json_str "$path" || exit 1; fi
+    printf ',"excerpt":' && json_str "$excerpt" || exit 1
+    [ "$truncated" = false ] || printf ',"excerpt_truncated":true' || exit 1
+    printf '}\n'
+  ) || { json_error; return 1; }
+  json_append "$section" "$record"
+}
+json_line() {
+  local line="$3" path token
+  path=''
+  # Same last-space-separated-token rule as art(), including bare paths.
+  token=${line##* }; case "$token" in /*) path=$token ;; esac
+  json_finding "$1" "$2" "$line" "$path"
+}
+json_check() {
+  [ -n "$JSON" ] || return 0
+  local record
+  record=$(
+    printf '{"type":"check","section":' && json_str "$JSON_ID" || exit 1
+    printf ',"check":' && json_str "$1" || exit 1
+    printf ',"status":' && json_str "$2" || exit 1
+    printf ',"reason":' && json_str "$3" && printf '}\n'
+  ) || { json_error; return 1; }
+  printf '%s\n' "$record" >> "$WORK/json.checks.$JSON_ID" || { json_error; return 1; }
+}
+json_close_section() {
+  [ ! -e "$WORK/json.error" ] || return 1
+  [ -f "$JSON_BUF" ] && [ -f "$JSON_SECTIONS" ] || { json_error; return 1; }
+  [ -n "$JSON_ID" ] || return 0
+  local count=0 truncated=false record index
+  # Availability can be emitted by an upstream producer while capj is writing
+  # findings. Keep a separate stream until the pipeline has joined, preventing
+  # interleaved JSON objects from independent printf groups.
+  if [ -e "$WORK/json.checks.$JSON_ID" ]; then
+    cat "$WORK/json.checks.$JSON_ID" >> "$JSON_BUF" || { json_error; return 1; }
+  fi
+  if [ -e "$WORK/json.count.$JSON_ID" ]; then
+    count=$(wc -l < "$WORK/json.count.$JSON_ID") || { json_error; return 1; }
+  fi
+  [ ! -f "$WORK/json.truncated.$JSON_ID" ] || truncated=true
+  record=$(
+    printf '{"type":"section","id":' && json_str "$JSON_ID" || exit 1
+    printf ',"title":' && json_str "$JSON_TITLE" || exit 1
+    printf ',"status":' && json_str "$JSON_STATUS" || exit 1
+    [ -z "$JSON_REASON" ] || { printf ',"reason":' && json_str "$JSON_REASON"; } || exit 1
+    printf ',"findings":%d,"truncated":%s}\n' "$count" "$truncated"
+  ) || { json_error; return 1; }
+  printf '%s\n' "$record" >> "$JSON_BUF" || { json_error; return 1; }
+  index=$(
+    [ ! -s "$JSON_SECTIONS" ] || printf ',' || exit 1
+    json_str "$JSON_ID" && printf ':{"status":' && json_str "$JSON_STATUS" || exit 1
+    printf ',"findings":%d}' "$count"
+  ) || { json_error; return 1; }
+  printf '%s' "$index" >> "$JSON_SECTIONS" || { json_error; return 1; }
+  if [ "$JSON_STATUS" = ran ]; then
+    JSON_RAN="${JSON_RAN:+$JSON_RAN,}\"$JSON_ID\""
+  else JSON_SKIPPED="${JSON_SKIPPED:+$JSON_SKIPPED,}\"$JSON_ID\""; fi
+  JSON_TOTAL=$((JSON_TOTAL+count))
+}
+json_array() {
+  local sep='' value
+  printf '[' || return 1
+  for value in "$@"; do
+    printf '%s' "$sep" && json_str "$value" || return 1
+    sep=,
+  done
+  printf ']'
+}
+json_finish() {
+  json_close_section || return 1
+  local run summary sections
+  sections=$(cat "$JSON_SECTIONS") || { json_error; return 1; }
+  run=$(
+    printf '{"type":"run","schema":1,"tool":"webshell-triage.sh","host":' && json_str "$HOST" || exit 1
+    printf ',"started":' && json_str "$JSON_STARTED" || exit 1
+    printf ',"root":%s,"panels":' "$( [ "$(id -u)" = 0 ] && echo true || echo false )" || exit 1
+    json_array "${PANELS[@]+"${PANELS[@]}"}" || exit 1
+    printf ',"webserver":' && json_str "$WEBSRV" || exit 1
+    printf ',"roots":' && json_array "${ROOTS[@]+"${ROOTS[@]}"}" || exit 1
+    printf ',"options":{"days":%s,"http":%s,"checksums":%s,"no_nice":%s,"explicit_roots":%s}}\n' \
+      "$JSON_DAYS" "$( [ "$DO_HTTP" = 1 ] && echo true || echo false )" \
+      "$( [ "$DO_SUMS" = 1 ] && echo true || echo false )" \
+      "$( [ "$JSON_NO_NICE" = 1 ] && echo true || echo false )" \
+      "$( [ "${#EXTRA_ROOTS[@]}" -gt 0 ] && echo true || echo false )"
+  ) || { json_error; return 1; }
+  summary=$(
+    printf '{"type":"summary","ended":' && json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 1
+    printf ',"sections":{%s},"verdict_sections":[%s],"skipped_sections":[%s],"findings_total":%d}\n' \
+      "$sections" "$JSON_RAN" "$JSON_SKIPPED" "$JSON_TOTAL"
+  ) || { json_error; return 1; }
+  # fd 9 remains empty until now. Every read/write is explicitly checked: no
+  # successful summary may follow a failed buffer read, even with errexit off.
+  { printf '%s\n' "$run" && cat "$JSON_BUF" && printf '%s\n' "$summary"; } >&9 || {
+    json_error; return 1;
+  }
+  exec 9>&- || { json_error; return 1; }
+}
 log()  { printf '%s\n' "$*" | tee -a "$OUT" ; }
-sec()  { log ""; log "==============================================================="; \
-         log "## $*"; log "==============================================================="; }
-sub()  { log ""; log "-- $* --"; }
-cap()  { head -n "$MAXHITS" | tee -a "$OUT" ; }
+sec()  {
+  if [ -n "$JSON" ]; then
+    json_close_section || exit 1
+    JSON_ID=${1%%.*}; JSON_TITLE=${1#*. }; JSON_STATUS=ran; JSON_REASON=''; JSON_CHECK=''
+    case "$JSON_ID" in
+      8) JSON_CHECK=php-in-non-php ;; 12) JSON_CHECK=upload-dir-executable ;;
+    esac
+    case "$JSON_ID" in
+      6|7|8|9|10|11|12|16|17)
+        if [ "${#ROOTS[@]}" -eq 0 ]; then
+          JSON_STATUS=skipped; JSON_REASON='no webroots'
+          # Section 6 still scans temporary directories in the original scanner.
+          if [ "$JSON_ID" = 6 ] && [ "${#TMPDIRS[@]}" -gt 0 ]; then
+            json_check temporary-directories ran 'retained temporary-directory scope; no webroots'
+          fi
+        fi ;;
+    esac
+  fi
+  log ""; log "==============================================================="
+  log "## $*"; log "==============================================================="
+}
+# Stable check slugs are explicit, not computed from mutable display headings.
+sub() {
+  if [ -n "$JSON" ]; then
+    JSON_CHECK=''
+    case "$JSON_ID:$1" in
+      '5:/etc/ld.so.preload'*) JSON_CHECK=ld-so-preload ;;
+      '5:user crontabs'*) JSON_CHECK=user-crontab ;;
+      '5:system cron dirs') JSON_CHECK=system-cron ;;
+      '5:DirectAdmin per-user crontabs'*) JSON_CHECK=directadmin-crontab ;;
+      '5:Plesk scheduled tasks') JSON_CHECK=plesk-scheduled-task ;;
+      '5:systemd units modified'*) JSON_CHECK=systemd-recent ;;
+      '5:systemd units referencing'*) JSON_CHECK=systemd-command ;;
+      '5:shell startup files'*) JSON_CHECK=shell-startup ;;
+      '5:SSH authorized_keys'*) JSON_CHECK=ssh-authorized-key ;;
+      '5:sshd_config overrides'*) JSON_CHECK=ssh-config-sudoers ;;
+      '5:accounts with UID 0'*) JSON_CHECK=account ;;
+      '5:SUID binaries'*) JSON_CHECK=suid ;;
+      '7:PHP files containing a single very long line'*) JSON_CHECK=long-line ;;
+      '7:two-step variable functions:'*) JSON_CHECK=two-step-variable-function ;;
+      '7:two-step command execution:'*) JSON_CHECK=two-step-command ;;
+      '7:PHP files with almost no whitespace'*) JSON_CHECK=low-whitespace ;;
+      '9:.htaccess mapping'*) JSON_CHECK=htaccess ;;
+      '9:.htaccess with redirects'*) JSON_CHECK=htaccess-cloaking ;;
+      '9:stray php.ini'*) JSON_CHECK=php-ini ;;
+      '12:double-extension files'*) JSON_CHECK=double-extension ;;
+      '16:PHP files the OWNER cannot write'*) JSON_CHECK='owner-readonly' ;;
+      '16:PHP files writable by ANY user'*) JSON_CHECK=world-writable ;;
+      '16:zero-byte PHP'*) JSON_CHECK=zero-byte-php ;;
+      '16:random-name .txt'*) JSON_CHECK=random-text ;;
+      '16:WordPress auto-loaders'*) JSON_CHECK=wordpress-autoloader ;;
+      '16:plugin directories with no valid'*) JSON_CHECK=plugin-no-header ;;
+      '16:unexpected directories'*) JSON_CHECK=unexpected-core-directory ;;
+      '16:client-side JS injection:'*) JSON_CHECK=xor-decoder ;;
+      '16:script element appended'*) JSON_CHECK=document-element-script ;;
+      '16:obfuscation via built-in'*) JSON_CHECK=builtin-name ;;
+      '16:blockchain payload hosting'*) JSON_CHECK=blockchain ;;
+      '16:cloaking:'*) JSON_CHECK=cloaking ;;
+      '17:PHP files containing a long unbroken'*) JSON_CHECK=long-base64 ;;
+      '17:PHP files with an extremely long'*) JSON_CHECK=long-line ;;
+      '17:WordPress package integrity'*) JSON_CHECK=wordpress-checksums ;;
+      '17:Joomla package integrity'*) JSON_CHECK=joomla-checksums ;;
+      '17:files whose extension'*) JSON_CHECK=php-in-non-php ;;
+      '17:black-box fetch:'*) JSON_CHECK=http ;;
+    esac
+  fi
+  log ""; log "-- $* --"
+}
+# Only read MAXHITS+1, never buffer an unbounded upstream stream in memory.
+json_cap_input() {
+  local line n=0 ended
+  while :; do
+    ended=0; IFS= read -r line || ended=1
+    [ "$ended" = 0 ] || [ -n "$line" ] || break
+    n=$((n+1))
+    if [ "$n" -gt "$MAXHITS" ]; then
+      : > "$WORK/json.truncated.$JSON_ID" || { json_error; return 1; }
+      break
+    fi
+    printf '%s' "$line"
+    [ "$ended" = 1 ] || printf '\n'
+  done
+}
+cap() {
+  if [ -n "$JSON" ]; then
+    if [ -n "${JSON_CHECK:-}" ]; then capj "$JSON_ID" "$JSON_CHECK"
+    else json_cap_input | tee -a "$OUT"; fi
+  else head -n "$MAXHITS" | tee -a "$OUT"; fi
+}
+# Preserve an unterminated final line in the text stream as head/tee do.
+json_record_lines() {
+  local line ended
+  while :; do
+    ended=0; IFS= read -r line || ended=1
+    [ "$ended" = 0 ] || [ -n "$line" ] || break
+    printf '%s' "$line"
+    [ "$ended" = 1 ] || printf '\n'
+    json_line "$1" "$2" "$line" || return 1
+  done
+}
+capj() {
+  if [ -z "$JSON" ]; then cap; return; fi
+  json_cap_input | tee -a "$OUT" | json_record_lines "$1" "$2"
+}
+# Uncapped original tee/log sites must remain uncapped and byte-identical.
+teej() {
+  if [ -z "$JSON" ]; then tee -a "$OUT"; return; fi
+  tee -a "$OUT" | json_record_lines "$1" "$2"
+}
+logj() {
+  log "$3"
+  [ -z "$JSON" ] || json_line "$1" "$2" "$3"
+}
+# Cap candidate paths without logging them (section 17 measures only these paths).
+limit_candidates() {
+  if [ -n "$JSON" ]; then json_cap_input; else head -n "$MAXHITS"; fi
+}
+# --- json helpers end ---
 have() { command -v "$1" >/dev/null 2>&1 ; }
 
 log "webshell-triage.sh  host=$HOST  date=$(date)  window=${DAYS}d"
 log "report: $OUT"
+[ -z "$JSON" ] || log "json:   $JSON"
 
 # -----------------------------------------------------------------------------
 sec "1. SYSTEM INFO"
@@ -452,18 +837,19 @@ sub "iptables / firewall rules added by attacker?"
 sec "5. PERSISTENCE MECHANISMS"
 sub "/etc/ld.so.preload (rootkit indicator -- should normally be absent/empty)"
 if [ -e /etc/ld.so.preload ]; then
-  log "!! EXISTS:"; cat /etc/ld.so.preload 2>/dev/null | tee -a "$OUT"
+  log "!! EXISTS:"; cat /etc/ld.so.preload 2>/dev/null | teej 5 ld-so-preload
 else
   log "ok - not present"
 fi
 log "LD_PRELOAD in env files:"
+[ -z "$JSON" ] || JSON_CHECK=ld-preload-env
 grep -risE 'LD_PRELOAD' /etc/environment /etc/profile /etc/profile.d /etc/sysconfig 2>/dev/null | cap
 
 sub "user crontabs (/var/spool/cron)"
 for f in /var/spool/cron/* /var/spool/cron/crontabs/*; do
   [ -f "$f" ] || continue
   log ">>> $f"
-  grep -vE '^[[:space:]]*(#|$)' "$f" 2>/dev/null | tee -a "$OUT"
+  grep -vE '^[[:space:]]*(#|$)' "$f" 2>/dev/null | teej 5 user-crontab
 done
 sub "system cron dirs"
 grep -rsE '(curl|wget|base64|python -c|perl -e|/tmp/|/dev/shm|\.onion|nc |bash -i)' \
@@ -478,7 +864,7 @@ if [ -d /usr/local/directadmin/data/users ]; then
   for f in /usr/local/directadmin/data/users/*/crontab.conf; do
     [ -s "$f" ] || continue
     n=$(grep -cvE '^[[:space:]]*(#|$)' "$f" 2>/dev/null)
-    [ "${n:-0}" -gt 0 ] && log "  $n line(s): $f"
+    [ "${n:-0}" -gt 0 ] && logj 5 directadmin-crontab "  $n line(s): $f"
   done
 fi
 if have plesk; then
@@ -517,7 +903,7 @@ sub "SSH authorized_keys (attacker backdoor keys)"
 for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys /var/www/vhosts/*/.ssh/authorized_keys; do
   [ -f "$f" ] || continue
   log ">>> $f  (mtime $(stat -c %y "$f" 2>/dev/null))"
-  awk '{print "   " $1 " " substr($2,1,24) "... " $3}' "$f" 2>/dev/null | tee -a "$OUT"
+  awk '{print "   " $1 " " substr($2,1,24) "... " $3}' "$f" 2>/dev/null | teej 5 ssh-authorized-key
 done
 sub "sshd_config overrides / new sudoers entries"
 grep -sE '^(PermitRootLogin|PasswordAuthentication|Port|AuthorizedKeysFile)' /etc/ssh/sshd_config | cap
@@ -532,6 +918,9 @@ find /tmp /var/tmp /dev/shm /home /var/www -xdev -perm -4000 -type f 2>/dev/null
 
 # -----------------------------------------------------------------------------
 sec "5B. IMUNIFY360 / MALDET STATE"
+if [ -n "$JSON" ] && ! have imunify360-agent && ! have maldet; then
+  JSON_STATUS=skipped; JSON_REASON='imunify360-agent and maldet not installed'
+fi
 # If a commercial scanner is installed but the box still got shelled, the scanner
 # is usually disabled, unlicensed, or in log-only mode. Check that before anything else.
 if have imunify360-agent; then
@@ -599,6 +988,7 @@ fi
 # -----------------------------------------------------------------------------
 sec "6. WEBSHELL SIGNATURE SCAN"
 SIG="$WORK/sig"
+SIGIDS="$WORK/sigids"
 : > "$SIG" || exit 1
 cat > "$SIG" <<'PATTERNS'
 eval[[:space:]]*\([[:space:]]*(['"]\?>['"][[:space:]]*\.[[:space:]]*)?(base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|strrev|pack|hex2bin|convert_uudecode|urldecode)
@@ -623,6 +1013,32 @@ str_replace[[:space:]]*\([^()]*\)[[:space:]]*\([[:space:]]*['"]?\$
 (=|echo|print|return|\()[[:space:]]*`[^`]*\$_(GET|POST|REQUEST|COOKIE)
 move_uploaded_file[[:space:]]*\([^;]*\$_FILES[^;]*\[[[:space:]]*['"]name['"][[:space:]]*\][[:space:]]*\)
 PATTERNS
+if [ -n "$JSON" ]; then
+cat > "$SIGIDS" <<'SIGIDS'
+WSIR-SIG-001
+WSIR-SIG-002
+WSIR-SIG-003
+WSIR-SIG-004
+WSIR-SIG-005
+WSIR-SIG-006
+WSIR-SIG-007
+WSIR-SIG-008
+WSIR-SIG-009
+WSIR-SIG-010
+WSIR-SIG-011
+WSIR-SIG-012
+WSIR-SIG-013
+WSIR-SIG-014
+WSIR-SIG-015
+WSIR-SIG-016
+WSIR-SIG-017
+WSIR-SIG-018
+WSIR-SIG-019
+WSIR-SIG-020
+WSIR-SIG-021
+SIGIDS
+  [ "$?" -eq 0 ] || { json_error; exit 1; }
+fi
 
 SCAN_INC=(--include='*.php' --include='*.php[0-9]' --include='*.phtml' --include='*.pht'
           --include='*.phar' --include='*.phps' --include='*.inc' --include='*.module'
@@ -636,19 +1052,69 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
 fi
 # --exclude-dir on the basename of $WORK keeps the run from matching its own
 # pattern file; $OUT is filtered too in case the report was written under /tmp.
-[ "${#TMPDIRS[@]}" -gt 0 ] && grep -rlEf "$SIG" "${TMPDIRS[@]}"   --exclude-dir="$(basename "$WORK")" 2>/dev/null   | grep -vF -e "$WORK" -e "$OUT" | sort -u >> "$CAND"
+JSON_EXCLUDE=()
+[ -z "$JSON" ] || JSON_EXCLUDE=(-e "$JSON")
+[ "${#TMPDIRS[@]}" -gt 0 ] && grep -rlEf "$SIG" "${TMPDIRS[@]}"   --exclude-dir="$(basename "$WORK")" 2>/dev/null   | grep -vF -e "$WORK" -e "$OUT" "${JSON_EXCLUDE[@]+"${JSON_EXCLUDE[@]}"}" | sort -u >> "$CAND"
 sort -u -o "$CAND" "$CAND"
 
 NC=$(wc -l < "$CAND" | tr -d ' ')
 log "files matching webshell signatures: $NC"
 log ""
+# Only reported candidates receive attribution: one grep per shipped pattern,
+# never a pattern/file process matrix. -Z preserves colons and tabs in paths.
+if [ -n "$JSON" ]; then
+  REPORTED=(); np=0
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    np=$((np+1)); [ "$np" -le 150 ] || {
+      : > "$WORK/json.truncated.6" || { json_error; exit 1; }
+      break
+    }
+    REPORTED+=("$f")
+  done < "$CAND"
+  json_attribute || exit 1
+fi
 n=0
 while IFS= read -r f; do
   [ -f "$f" ] || continue
   n=$((n+1)); [ "$n" -gt 150 ] && { log "... (truncated, see $CAND for full list)"; break; }
   log "### $f"
-  log "    size=$(stat -c %s "$f" 2>/dev/null)  mtime=$(stat -c %y "$f" 2>/dev/null)  owner=$(stat -c %U:%G "$f" 2>/dev/null)  perm=$(stat -c %a "$f" 2>/dev/null)"
-  grep -nEof "$SIG" "$f" 2>/dev/null | head -4 | sed 's/^/    hit: /' | cut -c1-200 | tee -a "$OUT"
+  if [ -n "$JSON" ]; then
+    fsize=''; fepoch=''; fmtime=''; fuser=''; fgroup=''; fperm=''
+    fstat=$(stat -c '%s|%Y|%y|%U|%G|%a' -- "$f" 2>/dev/null)
+    IFS='|' read -r fsize fepoch fmtime fuser fgroup fperm <<< "$fstat"
+    log "    size=$fsize  mtime=$fmtime  owner=$fuser:$fgroup  perm=$fperm"
+    futc=$(date -u -d "@$fepoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || futc=''
+    grep -nEof "$SIG" "$f" 2>/dev/null | head -4 | sed 's/^/    hit: /' | cut -c1-200 \
+      | tee -a "$OUT" > "$WORK/json.hits"
+    [ "$?" -eq 0 ] || { json_error; exit 1; }
+    # Synchronous readback: these are exactly the already-cut report lines.
+    while IFS= read -r hit; do
+      printf '%s\n' "$hit"
+      json_parse_hit "$hit"
+      IDS=(); seen=' '; attr_index=0; ai=0
+      # Resolve by path, not the live display counter: a candidate may disappear
+      # between attribution and reporting without shifting IDs onto another file.
+      for afile in "${REPORTED[@]+"${REPORTED[@]}"}"; do
+        ai=$((ai+1))
+        if [ "$afile" = "$f" ]; then attr_index=$ai; break; fi
+      done
+      if [ "$attr_index" -gt 0 ] && [ -f "$WORK/json.attr.$attr_index" ]; then
+        while read -r aline sid; do
+          [ "$aline" = "$hline" ] || continue
+          case "$seen" in *" $sid "*) continue ;; esac
+          seen="$seen$sid "; IDS+=("$sid")
+        done < "$WORK/json.attr.$attr_index"
+      fi
+      [ "${#IDS[@]}" -gt 0 ] || IDS=('')
+      for sid in "${IDS[@]}"; do
+        json_append_signature "$f" "$hline" "$excerpt" "$sid" "$futc" "$fuser" "$fsize" "$fperm" || exit 1
+      done
+    done < "$WORK/json.hits" || { json_error; exit 1; }
+  else
+    log "    size=$(stat -c %s "$f" 2>/dev/null)  mtime=$(stat -c %y "$f" 2>/dev/null)  owner=$(stat -c %U:%G "$f" 2>/dev/null)  perm=$(stat -c %a "$f" 2>/dev/null)"
+    grep -nEof "$SIG" "$f" 2>/dev/null | head -4 | sed 's/^/    hit: /' | cut -c1-200 | tee -a "$OUT"
+  fi
 done < "$CAND"
 log ""
 log "(full candidate list kept at: $CAND)"
@@ -749,7 +1215,7 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
     --include='.htaccess' "${ROOTS[@]}" 2>/dev/null | cap
   sub "stray php.ini / .user.ini in webroots (auto_prepend abuse)"
   find "${ROOTS[@]}" -maxdepth 4 \( -name '.user.ini' -o -name 'php.ini' \) 2>/dev/null \
-    | while IFS= read -r f; do log ">>> $f"; grep -vE '^[[:space:]]*(;|$)' "$f" | cap; done
+    | while IFS= read -r f; do logj 9 php-ini ">>> $f"; grep -vE '^[[:space:]]*(;|$)' "$f" | cap; done
 fi
 
 # -----------------------------------------------------------------------------
@@ -864,6 +1330,7 @@ log "access logs found: ${#LOGS[@]} live, ${#ZLOGS[@]} compressed"
 [ "${#ZLOGS[@]}" -gt 0 ] && ! have zgrep && \
   log "!! zgrep is not installed -- the compressed logs were NOT searched"
 if [ "$NLOGS" -eq 0 ]; then
+  if [ -n "$JSON" ]; then JSON_STATUS=skipped; JSON_REASON='no access logs found'; fi
   log "!! none found -- locate them manually, then re-run with the path:"
   log "     ss -ltnp | grep -E ':(80|443)'   then check that server's config"
   log "   LiteSpeed/OpenLiteSpeed default: /usr/local/lsws/logs/"
@@ -1034,7 +1501,7 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
     fi
     for dropin in object-cache.php db.php advanced-cache.php sunrise.php maintenance.php; do
       [ -f "$r/wp-content/$dropin" ] && \
-        log "  DROP-IN  $(stat -c '%m %TY-%Tm-%Td %s' "$r/wp-content/$dropin" 2>/dev/null)  $r/wp-content/$dropin"
+        logj 16 wordpress-autoloader "  DROP-IN  $(stat -c '%m %TY-%Tm-%Td %s' "$r/wp-content/$dropin" 2>/dev/null)  $r/wp-content/$dropin"
     done
   done
 
@@ -1044,7 +1511,7 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
     for d in "$r/wp-content/plugins"/*/; do
       [ -d "$d" ] || continue
       if ! grep -rlqs --include='*.php' --max-count=1 'Plugin Name:' "$d" 2>/dev/null; then
-        log "  NO HEADER  $(stat -c '%TY-%Tm-%Td' "$d" 2>/dev/null)  $d"
+        logj 16 plugin-no-header "  NO HEADER  $(stat -c '%TY-%Tm-%Td' "$d" 2>/dev/null)  $d"
       fi
     done
   done
@@ -1115,6 +1582,13 @@ fi
 
 # -----------------------------------------------------------------------------
 sec "17. GENERIC DETECTION -- for families no signature knows about"
+if [ -n "$JSON" ]; then
+  if [ "$DO_SUMS" = 0 ]; then
+    json_check wordpress-checksums not-requested 'pass --checksums to enable'
+    json_check joomla-checksums not-requested 'pass --checksums to enable'
+  elif ! have wp; then json_check wordpress-checksums skipped 'wp-cli not installed'; fi
+  [ "$DO_HTTP" = 1 ] || json_check http not-requested 'pass --http to enable'
+fi
 # Every signature-based section above shares one weakness: it only finds what
 # somebody already described. Sections 6 and 16 were both written against real
 # samples and both still started out missing the sample that prompted them.
@@ -1134,9 +1608,9 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
   # shared host with ~100 accounts means hundreds of thousands of process spawns,
   # which turns a read-only report into a self-inflicted outage.
   grep -rlE '[A-Za-z0-9+/]{4000,}' "${ROOTS[@]}" --include='*.php' 2>/dev/null \
-    | head -n "$MAXHITS" | while IFS= read -r f; do
+    | limit_candidates | while IFS= read -r f; do
         L=$(grep -oE '[A-Za-z0-9+/]{4000,}' "$f" 2>/dev/null | awk '{ if (length($0)>m) m=length($0) } END{print m+0}')
-        log "  base64 run ${L}c  $(stat -c '%TY-%Tm-%Td %8s' "$f" 2>/dev/null)  $f"
+        logj 17 long-base64 "  base64 run ${L}c  $(stat -c '%TY-%Tm-%Td %8s' "$f" 2>/dev/null)  $f"
       done
 
   sub "PHP files with an extremely long single line"
@@ -1144,9 +1618,9 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
   # Obfuscators emit one enormous line because newlines cost them nothing and
   # cost a reader everything.
   grep -rlE '.{5000,}' "${ROOTS[@]}" --include='*.php' 2>/dev/null \
-    | head -n "$MAXHITS" | while IFS= read -r f; do
+    | limit_candidates | while IFS= read -r f; do
         M=$(awk '{ if (length($0)>m) m=length($0) } END{print m+0}' "$f" 2>/dev/null)
-        log "  maxline ${M}c  $(stat -c '%TY-%Tm-%Td %8s' "$f" 2>/dev/null)  $f"
+        logj 17 long-line "  maxline ${M}c  $(stat -c '%TY-%Tm-%Td %8s' "$f" 2>/dev/null)  $f"
       done
 
   sub "WordPress package integrity -- the strongest check available"
@@ -1185,6 +1659,7 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
         sudo -u "$owner" -- wp --path="$r" --skip-plugins --skip-themes \
           plugin verify-checksums --all 2>&1 | head -40 | sed 's/^/    /'
       else
+        json_check wordpress-checksums skipped "cannot drop privileges for $r"
         echo "    !! cannot drop privileges (owner='${owner:-?}', sudo present=$(have sudo && echo yes || echo no))."
         echo "    !! SKIPPED rather than run wp-cli as root against a suspect site."
         echo "    !! Run it manually as that user:  sudo -u <user> wp --path=$r core verify-checksums"
@@ -1370,6 +1845,7 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
     for r in "${ROOTS[@]}"; do
       doms=$(awk -F'\t' -v r="$r" '$1 == r || index($1, r "/") == 1 { print $2 }' "$DOMMAP" | sort -u)
       if [ -z "$doms" ]; then
+        json_check http skipped "no domain known for $r"
         echo "  no domain known for $r -- NOT fetched"
         continue
       fi
@@ -1429,7 +1905,7 @@ log "full report:                $OUT"
 # lines and correlating timestamps by eye, which is slow and easy to get wrong.
 ALL="$WORK/all"
 : > "$ALL"
-sort -u "$ARTIFACTS" 2>/dev/null | grep -E '^/'   | grep -vF -e "$WORK" -e "$OUT" > "$ALL"
+sort -u "$ARTIFACTS" 2>/dev/null | grep -E '^/'   | grep -vF -e "$WORK" -e "$OUT" "${JSON_EXCLUDE[@]+"${JSON_EXCLUDE[@]}"}" > "$ALL"
 # Signature hits belong in the same picture.
 [ -s "$CAND" ] && cat "$CAND" >> "$ALL"
 sort -u "$ALL" -o "$ALL" 2>/dev/null
@@ -1525,6 +2001,7 @@ log "  3. Find the entry point in section 14 before cleaning, or it comes back."
 log "  4. Rotate ALL credentials: panel, FTP, MySQL, SSH keys, CMS admins, API keys."
 log "  5. If section 5 shows ld.so.preload, a UID-0 account, or modified system binaries,"
 log "     assume root compromise -> rebuild the server, migrate only data."
+[ -z "$JSON" ] || json_finish || exit 1
 rm -rf "$WORK"
 echo ""
 echo "Done. Report: $OUT"

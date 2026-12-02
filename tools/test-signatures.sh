@@ -91,6 +91,7 @@ FAIL=0
 INCONCLUSIVE=0
 L2_RAN=0                       # layer 2 reached a verdict rather than being skipped
 NR6=0; NR7=0; NR16=0; NRFP=0
+NRJSON=0; JSON_LINES=0
 
 # -----------------------------------------------------------------------------
 #  Extract the pattern set from the scanner -- one source of truth
@@ -372,14 +373,20 @@ esac
 if [ "$RUN_SCANNER" = "1" ]; then
   echo "-- end to end: does the REPORT name these files? --"
   REPORT="$LAB/report.txt"
+  JSON_REPORT="$LAB/out.jsonl"
+  # A separate end-to-end control; never included in the 22/22 or 0/24 counts.
+  ESC_DIR="$W/"$'json-"\\\t:\xff'
+  mkdir -p "$ESC_DIR"
+  ESC_FILE="$ESC_DIR/escape.php"
+  cp -- "${M6_PATH[0]}" "$ESC_FILE"
   # A hang is a real outcome here -- an unbounded read of a large host is how
   # this check would otherwise fail, silently, at 3am. Bound it and say so.
   SCAN_TIMEOUT=${IR_TEST_TIMEOUT:-900}
   if command -v timeout >/dev/null 2>&1; then
     timeout "$SCAN_TIMEOUT" bash "$SCANNER" --root "$W" --days 400 \
-      --out "$REPORT" --no-nice >"$LAB/scan.out" 2>&1
+      --out "$REPORT" --json "$JSON_REPORT" --no-nice >"$LAB/scan.out" 2>&1
   else
-    bash "$SCANNER" --root "$W" --days 400 --out "$REPORT" --no-nice \
+    bash "$SCANNER" --root "$W" --days 400 --out "$REPORT" --json "$JSON_REPORT" --no-nice \
       >"$LAB/scan.out" 2>&1
   fi
   SRC=$?
@@ -456,6 +463,43 @@ if [ "$RUN_SCANNER" = "1" ]; then
 
     echo "  section 6 reported $NR6/$NM6   section 7 reported $NR7/$NM7   section 16 reported $NR16/$NM16   clean files named: $NRFP"
 
+    if [ ! -s "$JSON_REPORT" ]; then
+      FAIL=1; echo '  JSON FAIL -- empty or missing JSON output'
+    else
+      head -n 1 "$JSON_REPORT" | grep -qF '{"type":"run",' || FAIL=1
+      tail -n 1 "$JSON_REPORT" | grep -qF '{"type":"summary",' || FAIL=1
+      for section in 6 7 16; do
+        grep -E '^\{"type":"section","id":"'"$section"'",.*"status":"ran"' "$JSON_REPORT" >/dev/null || {
+          FAIL=1; echo "  JSON FAIL -- section $section did not run";
+        }
+      done
+      i=0
+      while [ "$i" -lt "$NM6" ]; do
+        s=${M6_OWNER[$i]}
+        # Fixed field order is part of the documented producer contract.
+        if grep -F '"type":"finding","section":"6","check":"signature","sig_id":"'"${S_ID[$s]}"'","path":"'"${M6_PATH[$i]}"'",' "$JSON_REPORT" >/dev/null; then
+          NRJSON=$((NRJSON+1))
+        else FAIL=1; echo "  JSON ABSENT -- ${M6_NAME[$i]} with ${S_ID[$s]}"; fi
+        i=$((i+1))
+      done
+      i=0
+      while [ "$i" -lt "$NCL" ]; do
+        if grep -E '^\{"type":"finding","section":"(6|16)",' "$JSON_REPORT" \
+          | grep -F '"path":"'"${CL_PATH[$i]}"'"' >/dev/null; then
+          FAIL=1; echo "  JSON FLAGGED -- ${CL_NAME[$i]}"
+        fi
+        i=$((i+1))
+      done
+      PYTHON=''
+      if command -v python3 >/dev/null 2>&1; then PYTHON=python3
+      elif command -v python >/dev/null 2>&1; then PYTHON=python; fi
+      if [ -z "$PYTHON" ]; then
+        INCONCLUSIVE=1; echo '  INCONCLUSIVE -- JSON validation needs python3 or python (test dependency only)'
+      elif JSON_LINES=$("$PYTHON" "$HERE/tools/validate-json.py" "$JSON_REPORT" "$ESC_FILE"); then
+        echo "  json: $NRJSON/$NM6 section 6 fixtures with own sig_id, $JSON_LINES lines valid; escaped path present"
+      else FAIL=1; echo '  JSON FAIL -- strict UTF-8/schema/count/escaped-path validation'; fi
+    fi
+
     if [ "$NR6" = "0" ] && [ "$NDET" -gt 0 ]; then
       echo
       echo "  READ THIS: the patterns matched these files when tested directly,"
@@ -493,6 +537,7 @@ else
   echo "        all $NPAT patterns compile."
   [ "$L2_RAN" = "1" ] && \
   echo "        The report file named all $NR6 section 6, $NR7 section 7 and $NR16 section 16 findings."
+  [ "$L2_RAN" = "1" ] && echo "        json: $NRJSON/$NM6 section 6 fixtures with own sig_id, $JSON_LINES lines valid."
   [ "$NUNCOVERED" -gt 0 ] && echo "        $NUNCOVERED pattern(s) have no fixture -- see the warning above."
   exit 0
 fi
