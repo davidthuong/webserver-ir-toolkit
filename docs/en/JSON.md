@@ -114,15 +114,84 @@ A no-webroots section 6 emits `check:temporary-directories,status:ran` if the
 pre-existing temporary-directory scan still runs; this does not change the section's
 `skipped` status. Other checks that actually run are not invented as root skips.
 
-### `section` — every section, including 2B, 5B and 18
+### `inventory` — installed CMS metadata, not a finding
 
-Order: `type`, `id`, `title`, `status`, optional `reason`, `findings`, `truncated`.
+Order: `type`, `cms`, optional `version`, `root`, `extensions`, `extensions_truncated`.
+One record per detected physical site root, emitted within section 19. `cms` is
+`wordpress`, `joomla` or `drupal`; Drupal 7 also uses `drupal`. `root` is the full
+absolute directory resolved by `cd -P`. Text also keeps the full root, escaping
+backslashes and control bytes (`\n`, `\t`, `\xNN`) instead of truncating site identity.
+
+```json
+{"type":"inventory","cms":"wordpress","version":"6.4.3","root":"/srv/www/site","extensions":[{"kind":"plugin","slug":"woocommerce","name":"WooCommerce","version":"8.5.2"},{"kind":"mu-plugin","slug":"loader"}],"extensions_truncated":false}
+```
+
+Extension order: `kind`, `slug`, optional `name`, optional `version`, then Joomla-only
+`core` (boolean). Missing names/versions are omitted, never `null`; text shows `?`
+for an unknown version. Kinds are WordPress `plugin`, `mu-plugin`, `theme`; Joomla
+`component`, `module`, `plugin`, `template`, `package`, `library`; Drupal `module`,
+`theme`, `profile`. Joomla plugin slugs are `group/name`; other slugs come from the
+directory or metadata basename, never a path claimed inside a manifest.
+
+- Candidate sites are existing ROOTS and their immediate subdirectories only, with
+  physical-path deduplication. Symlinked candidate directories, metadata files and
+  intermediate directories within a site are skipped. No new recursive walk.
+  WordPress takes precedence over Joomla, then Drupal, if markers coexist.
+- Core versions come from fixed version files. WordPress reads plugin and theme
+  **comments in the first 8 KiB**, including single-file plugins; headerless plugin
+  directories are section 16's job, not inventory entries. Must-use PHP files are
+  included even without a header. Regular, non-symlink plugin/theme files are
+  preselected in one NUL-delimited xargs/grep batch per kind, not read/parsed one
+  by one. This coarse grep can scan beyond 8 KiB; only the bounded comment parser
+  selects entries. No match is normal; a grep error discards that batch's partial
+  candidates without aborting the scan. A private matching control operand under
+  WORK distinguishes grep's no-match from error across xargs argument-size batches;
+  its path is always discarded before any metadata load. Joomla <3 is not inventoried. Modern Joomla
+  extension/install-root manifests are read only at the documented shallow paths.
+- Drupal 8+ reads fixed-depth `.info.yml` globs in modules/themes/profiles and
+  site-local modules/themes (including submodules); Drupal 7 reads site-local
+  `.info` globs. Never `core/`, `tests/` or `node_modules/`. These are simple scalar
+  parsers, **not full XML/YAML/PHP interpreters**: no entity expansion, DTD fetch,
+  includes, expressions, multiline YAML values or activation/database queries.
+- Metadata reads/parsing are bounded to 8,192 bytes for headers/Drupal extension
+  metadata, and 65,536 bytes for core versions/Joomla manifests. Joomla tries a
+  512-byte prefix first and stops only after all three metadata fields have closed
+  outside comments/CDATA; otherwise it reads the remainder of the same 64 KiB
+  bound. One token pass extracts the first name/version/author. Fields beyond the
+  bounds are unknown. Names/slugs/versions use their first line, strip surrounding quotes and
+  whitespace, drop C0 controls/DEL, and truncate to **100 input bytes**. `json_str`
+  then repairs invalid UTF-8. Text uses sanitized scalar values as-is (non-core
+  extension rows also show names); roots are never subject to the 100-byte cap.
+- Joomla `core:true` means only **the manifest claims author `Joomla! Project`**,
+  never verified integrity. The text always includes every accepted slug/version:
+  third-party rows individually, core-claimed rows compactly wrapped to 200 bytes.
+  A backdoor can make the same author claim; do not filter these out of review.
+- At most MAXHITS (400) sites and 400 extensions/report lines per site. A limit is
+  noted in text and section 19 `truncated:true`; an extension limit also sets that
+  site's `extensions_truncated:true`. Counts describe accepted entries, not a
+  complete installation when truncated. Long core-claimed rows may reach the line
+  cap before 400 entries. Extensions are read with no per-file process spawns.
+
+This is unverified installed-file metadata, not enabled-state or vulnerability
+data. No comparisons, outdated flags, network calls, PHP, wp-cli or drush are used
+by inventory. File replacement during a live scan remains a race: regular-file
+and symlink checks are not an atomic filesystem snapshot or an `O_NOFOLLOW` open.
+
+### `section` — every section, including 2B, 5B, 19 and 18
+
+Order: `type`, `id`, `title`, `status`, optional `reason`, `findings`, `truncated`,
+then section-19-only `inventory` (number of emitted site records). Section 19 has
+`findings:0`: inventory never goes into ARTIFACTS or infection/account totals.
 One record is emitted when the next section opens; section 18 closes before summary.
+Section order is `1,2,2B,3,4,5,5B,6,7,8,9,10,11,12,13,14,15,16,17,19,18`:
+**key by ID, never by position**. Section 19 runs before 18 so SUMMARY stays last.
 
 - `status`: `ran`, `skipped`, or `not-requested`; `reason` explains unavailability.
   `ran` means execution was attempted, **not** that every command succeeded or all
   files were readable. A non-root run is not silently described as fully verified.
-- No roots: sections 6–12, 16, 17 are `skipped` with the exact reason `no webroots`.
+- No roots: sections 6–12, 16, 17, 19 are `skipped` with the exact reason `no webroots`.
+  Section 19 prints `no webroots -- nothing to inventory`. With roots but no CMS,
+  section 19 is `ran`, `inventory:0`, with an explicit no-installation text message.
   Section 6 retains its pre-existing temporary-directory scan, whose availability
   is reported separately as described above; findings from that scope can still
   appear. The section status describes webroot availability, not whether ancillary
@@ -140,14 +209,17 @@ One record is emitted when the next section opens; section 18 closes before summ
 ### `summary` — final record
 
 Order: `type`, `ended`, `sections`, `verdict_sections`, `skipped_sections`,
-`findings_total`. `ended` is UTC `Z`. `sections` maps every ID to `{status,findings}`.
-`verdict_sections` lists IDs with `ran`, not independently validated clean sections;
-`skipped_sections` lists the other IDs. `findings_total` is the sum of emitted
-finding records, not the number of unique infected files.
+`findings_total`, `inventory_sites`. `ended` is UTC `Z`. `sections` maps every ID
+to `{status,findings}`. `verdict_sections` lists IDs with `ran`, not independently
+validated clean sections; `skipped_sections` lists the other IDs. `findings_total`
+is the sum of emitted finding records, not unique infected files. `inventory_sites`
+equals section 19's `inventory` and the number of emitted inventory records; it is
+separate from findings. These additions keep `schema:1`.
 
 ## Coverage and stable check slugs
 
-All 20 sections emit section records. Findings currently cover:
+All 21 sections emit section records. Section 19 emits inventory records only.
+Findings currently cover:
 
 | Section | `check` slugs |
 |---|---|
@@ -201,25 +273,57 @@ remediated.
 ## Tests and no-JSON text comparison
 
 ```bash
-bash tools/test-json.sh                       # extracted helpers only; workstation-safe
+bash tools/test-json.sh                       # JSON + inventory/filter helpers; workstation-safe
 bash tools/build-signatures.sh --check
 # Linux/CI only, never on a workstation with endpoint AV:
 bash tools/test-signatures.sh -v
 bash tools/verify-readonly.sh
 ```
 
-CI compares Phase 1 commit `8bc6dbc` with this scanner without JSON in each clean
-distro container, before fixture tests. It retains all sections and masks only
-process/socket rows in sections 3/4, header date, uptime/load, random WORK names,
-and the timestamp in the exact printed `tar czf /root/evidence-YYYY-MM-DD-HHMM.tar.gz
--T /tmp/tmp.<WORK>/cand` archive command under NEXT STEPS. That timestamp mask does
-not alter excerpt evidence containing similar text.
+CI compares Phase 2 commit `b4ae960` with this scanner without JSON in each clean
+distro container, before fixture tests. From the **NEW output only**, it removes
+exactly the blank line/separator preceding `## 19.` through (but not including)
+the blank line/separator preceding `## 18.`, and exactly one
+`CMS sites inventoried:` summary line. Missing/duplicate boundaries or a different
+section within that span **fail**, never silently pass. Every Phase 2 section,
+especially SUMMARY, remains. Workstation-safe helper tests exercise malformed spans.
+
+The existing masks remain: process/socket rows in sections 3/4, header date,
+uptime/load, random WORK names, and the timestamp in the exact printed
+`tar czf /root/evidence-YYYY-MM-DD-HHMM.tar.gz -T /tmp/tmp.<WORK>/cand` archive
+command under NEXT STEPS. The timestamp mask does not alter excerpt evidence.
 Exact rerun commands from a checkout with that commit available (no extra network):
 
 ```bash
-git show 8bc6dbc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase1-scanner.sh'
-docker exec lab bash /src/tools/test-text-parity.sh /opt/phase1-scanner.sh
+git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
+docker exec lab bash /src/tools/test-text-parity.sh /opt/phase2-scanner.sh
+docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
 ```
+
+The inventory test validates exact inert CMS/extension sets, strict JSON and text,
+then adds scale to the benchmark tree: another WordPress site with 40 plugins,
+40 main headers and **600 headerless ~20 KiB PHP files**, and another Joomla site
+with **200 ~4 KiB core-style manifests**. It checks that both scale sites actually
+appear in the new report. No-JSON wall time uses `date +%s%N`: seven alternating
+runs per scanner, all raw times, both minima and their ratio. If the first pair
+projects the whole test above eight minutes, it prints the reason and uses five
+runs each instead. A minimum-time increase **greater than 5% fails**, with no
+absolute floor.
+
+Each benchmark run sets `IR_TIME_SECTION19=1` for both scanner versions. Only the
+new version uses it: two timestamps around `inventory_run` print
+`section19 wall ns: N` to **stderr only**, never report/JSON. Every section time
+is printed separately and as a raw-time list. Timestamp overhead remains inside
+the Phase 3 total; the flag is off by default. No locale or other scanner
+environment is changed. Workstation-safe `tools/test-inventory-helpers.sh` also
+requires 300 headerless ~20 KiB files to finish candidate selection within ten
+seconds and a PATH-local counting wrapper verifies one grep invocation (two with
+themes). It tests NUL-delimited paths, late headers, mixed match/no-match batches,
+error-output discard and manifest early-stop/fallback parity. These tests never
+start the scanner.
+
+Timeout or missing Linux/root/Python/timeout prerequisites cannot be reported as
+a successful test. Python is a test dependency only.
 
 Here `lab` must be a fresh supported Linux container with the checkout mounted
 read-only at `/src`, GNU tools installed as in CI, and no competing scans. The

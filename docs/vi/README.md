@@ -37,7 +37,7 @@ bao giờ đọc `.htaccess`. Xem [MITIGATION.md](MITIGATION.md).
 
 | Tài liệu | Dùng để làm gì |
 |---|---|
-| [webshell-triage.sh](../../webshell-triage.sh) | Scanner chỉ đọc, 20 section |
+| [webshell-triage.sh](../../webshell-triage.sh) | Scanner chỉ đọc, 21 section (19 chạy trước SUMMARY cuối cùng, 18) |
 | [tools/baseline.sh](../../tools/baseline.sh) | Baseline lúc sạch và báo thay đổi hằng ngày, dùng sau khi dọn |
 | [PLAYBOOK.md](PLAYBOOK.md) | Quy trình 8 phase, đúng thứ tự |
 | [MITIGATION.md](MITIGATION.md) | Chặn thực thi PHP — công thức đúng cho từng web server |
@@ -163,6 +163,24 @@ Với `--http`, script gọi mỗi site hai lần — bình thường, và giả
 so sánh các thẻ script. Cách này bắt được inject nằm trong **database** hoặc trong **cấu hình web
 server** — những chỗ mà quét file không thấy — và lộ ra cơ chế cloaking dùng để ẩn payload khỏi
 chính chủ site.
+
+**Kiểm kê CMS và extension — section 19 (trước SUMMARY, section 18)**
+Mặc định bật: core WordPress, plugin theo thư mục/một file, mu-plugin và theme;
+core Joomla 3+ cùng manifest extension ở độ sâu nông; core, module, theme và profile
+Drupal 8+, cộng core/file `.info` theo site của Drupal 7. Xét mỗi root đã phát hiện
+và thư mục con trực tiếp, loại trùng theo đường dẫn vật lý, chỉ đọc metadata tĩnh
+có giới hạn. Không chạy PHP, quét đệ quy thêm, gọi mạng hay spawn process theo từng
+extension. Bỏ thư mục site ứng viên và đường dẫn metadata là symlink. Phiên bản
+chưa biết hiện `?` trong text và bị bỏ khỏi JSON; giá trị bỏ control và giới hạn
+100 byte đầu vào.
+
+Cờ `core` của Joomla chỉ là khai báo author mà kẻ tấn công sửa được, **không phải
+xác minh**; mọi slug/phiên bản tự nhận core đã chấp nhận đều hiện trong text gộp.
+Thư mục plugin WordPress không header vẫn thuộc section 16. Giới hạn 400 site,
+400 mục extension/dòng report mỗi site, có báo cắt bớt rõ ràng. Không xác định
+trạng thái kích hoạt, không hỗ trợ Joomla <3, không có dữ liệu lỗ hổng. Xem
+[JSON.md](JSON.md) để biết đường dẫn, giới hạn đọc và thứ tự trường. Kiểm kê không
+phải finding nhiễm mã độc và không tăng bộ đếm artifact/account.
 
 **Truy vết**
 Đối chiếu access log với mtime của shell, endpoint task của component CMS và status code chúng

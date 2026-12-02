@@ -13,10 +13,33 @@ ship; only one has been proven.
 
 ## Where it stands
 
-The scanner runs 20 sections and is read-only by construction, which
-[tools/verify-readonly.sh](tools/verify-readonly.sh) demonstrates rather than asserts.
-[tools/test-signatures.sh](tools/test-signatures.sh) does the same for the pattern set.
-Documentation is maintained in English and Vietnamese with parity.
+The scanner now has 21 sections (section 19 precedes the final SUMMARY, section 18)
+and is read-only by construction. [tools/verify-readonly.sh](tools/verify-readonly.sh)
+tests that property; its Phase 3 fixture now exercises all three CMS families.
+[tools/test-signatures.sh](tools/test-signatures.sh) tests the pattern set.
+Documentation is maintained in English and Vietnamese with parity. Historical
+measurements below remain historical; Phase 3 end-to-end results require its CI run.
+
+### Implemented: CMS and extension inventory
+
+Section 19 is on by default: WordPress core/plugins (including single-file and
+must-use)/themes; Joomla 3+ core and shallow component/module/plugin/template/
+package/library manifests; Drupal 8+ core/module/theme/profile metadata (including
+submodules), plus Drupal 7 core and site-local `.info` metadata. Discovery uses
+existing roots and one-level child globs, not another tree walk. Reads and values
+are bounded; symlinked candidate sites/metadata paths are skipped. Up to 400 sites
+and 400 extension entries/report lines per site, with explicit truncation.
+
+Joomla core-author claims are not verification and stay visible in text/JSON.
+Joomla <3 is not covered; headerless WordPress plugin directories remain section
+16's job. No activation/database queries or vulnerability data, by design. See
+[JSON.md](docs/en/JSON.md) for exact coverage and limits. `tools/test-inventory.sh`
+checks inert fixtures, hostile filesystem objects, exact text/JSON inventories and
+a <=5% minimum-wall-time increase over Phase 2 on a scale tree (600 headerless PHP
+helpers plus 40 plugin headers and 200 Joomla manifests). Seven alternating runs
+each, reduced to five when the first pair projects the test over eight minutes;
+section 19 times are printed separately. Wired into all six Linux CI environments.
+Until CI runs, that acceptance is not claimed.
 
 ### Detection, and how it was measured
 
@@ -30,7 +53,7 @@ Documentation is maintained in English and Vietnamese with parity.
 | Generic detection thresholds | separates cleanly | Measured: a malicious payload carried a 56,030-char base64 run against 1,467 for a legitimately embedded icon |
 | Joomla core integrity (`--checksums`) | 5/5 tampered files reported, 0 false reports on three untouched releases | Lab: untouched Joomla 3.10.12, 5.3.4 and 6.2.0 releases gave 0 modified / 0 added; a 6.2.0 site with a modified core PHP file, modified core JS, and PHP dropped into a core component directory, the site root and `libraries/vendor` had all five reported, while `configuration.php`, the runtime `autoload_psr4.php`, a third-party component and plugin, and page cache were not. A non-existent version was reported as not verified |
 | Baseline drift (`tools/baseline.sh`) | every change kind reported; churn and unchanged files not | `tools/test-baseline.sh`, in CI on six Linux environments: modified, new, removed and re-permissioned PHP, PHP two levels into a cache directory, `.htaccess`, a crontab, a unit enabled by a new symlink and a retargeted symlink are all reported in the priority group; a new image in the secondary group; non-PHP cache churn and unchanged files are not reported. On a real Virtualmin host an immediate compare was clean and a dropped PHP file was reported. The test caught a defect before release: exclusions matched the whole path, so a webroot under any directory called `tmp` lost every non-PHP file |
-| Read-only guarantee | PASS | Full 20-section run over a fixture tree; sha256, permissions and directory listing identical before and after |
+| Read-only guarantee | PASS (historical, through Phase 2) | Full 20-section run over a fixture tree; sha256, permissions and directory listing identical before and after. Phase 3 extends the same proof to 21 sections and CMS metadata; its CI result is not yet asserted here |
 
 These rows are not the same claim. The two corpus rows are the only measurement against a large
 body of real malware and real clean code, and they are the honest headline: roughly a third of
@@ -47,8 +70,9 @@ Both self-checks run in [CI](.github/workflows/tests.yml) on every push and pull
 an Ubuntu runner as root, and inside CentOS 7, AlmaLinux 8 and 9, Debian 12 and Ubuntu 24.04
 containers. That is where the end-to-end layer of the signature test — the one that runs the
 scanner and reads the report back — first met `webshell-triage.sh` itself rather than a stub
-that fabricates a report. On all six the scanner completed its 20 sections and the report
-named every fixture.
+that fabricates a report. Through Phase 2, all six completed the then-20 sections
+and named every fixture. Phase 3 adds section 19; its new 21-section proof and
+inventory/runtime acceptance must be checked in this branch's CI.
 
 What a green run does not cover, stated in the spirit of the rest of this document: anything
 shaped like a control panel. No runner has DirectAdmin, Plesk or cPanel installed, so CI
@@ -99,12 +123,9 @@ release. Third-party extensions are not covered: there is no central source of t
 and they were where most of the incident's backdoors and entry points were. Verifying an
 installed extension against its own published package, where one can be found, is the next step.
 
-**CMS and extension inventory.** Producing a version list across every account on a host is
-mechanical and is the input to every "is this vulnerable" question. Vulnerability data itself
-stays out of scope, see non-goals.
-
 **Machine-readable output — implemented, partial finding coverage.** `--json FILE`
-produces JSON Lines with run/summary, all 20 section statuses, and findings for sections
+produces JSON Lines with run/summary, all 21 section statuses, section 19 inventory,
+and findings for sections
 5, 6, 7, 8, 9, 12, 16 and 17. Section 6 includes shipped signature IDs; optional checks
 have explicit availability records. See [JSON.md](docs/en/JSON.md). Finding coverage for
 1, 2, 2B, 3, 4, 5B, 10, 11, 13, 14, 15 and 18 remains follow-up work. Phase 2 CI

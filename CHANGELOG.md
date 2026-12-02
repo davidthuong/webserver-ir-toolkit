@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Default section 19 CMS/extension inventory before the final SUMMARY: WordPress
+  plugins, must-use plugins and themes; Joomla 3+ manifests with visible core-author
+  claims; Drupal 7/8+ module, theme and profile metadata. Bounded static reads only,
+  no PHP execution, extra tree walk, runtime dependency or vulnerability lookups.
+- Schema-1 inventory records and site counts, bilingual coverage/limits documentation,
+  workstation-safe parser/candidate performance tests, hostile-object end-to-end
+  fixtures and a strict minimum-wall-time 5% regression gate on all six Linux CI
+  environments: seven runs each (five if projected over eight minutes), with 600
+  headerless PHP helpers, 40 plugin headers and 200 Joomla manifests. Optional
+  section-19-only timing stays on stderr; batched WP preselection and a one-pass,
+  early-stop Joomla parser avoid reading/parsing every helper or manifest file list.
+- Phase 2 no-JSON text comparison with fail-closed removal of only section 19 and
+  its one CMS summary line; read-only fixtures now include all three CMS families.
 - Opt-in `--json FILE` JSON Lines: exclusive new-file reservation, deferred fd flush,
   run/summary and all section statuses, stable signature IDs, finding coverage for
   sections 5/6/7/8/9/12/16/17, explicit optional-check status and truncation markers.

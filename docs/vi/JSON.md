@@ -114,15 +114,84 @@ có webroot tạo `check:temporary-directories,status:ran` nếu vẫn chạy ph
 mục tạm có sẵn; bản ghi này không đổi trạng thái `skipped` của section. Không
 tự bịa root skip cho các kiểm tra khác thực sự vẫn chạy.
 
-### `section` — mọi section, gồm 2B, 5B và 18
+### `inventory` — metadata CMS đã cài, không phải finding
 
-Thứ tự: `type`, `id`, `title`, `status`, `reason` nếu có, `findings`, `truncated`.
+Thứ tự: `type`, `cms`, `version` nếu biết, `root`, `extensions`, `extensions_truncated`.
+Mỗi thư mục site vật lý phát hiện được có một bản ghi trong section 19. `cms` là
+`wordpress`, `joomla` hoặc `drupal`; Drupal 7 cũng dùng `drupal`. `root` giữ nguyên
+đường dẫn tuyệt đối do `cd -P` phân giải. Text cũng giữ toàn bộ root, escape gạch
+chéo ngược và control byte (`\n`, `\t`, `\xNN`), không cắt mất định danh site.
+
+```json
+{"type":"inventory","cms":"wordpress","version":"6.4.3","root":"/srv/www/site","extensions":[{"kind":"plugin","slug":"woocommerce","name":"WooCommerce","version":"8.5.2"},{"kind":"mu-plugin","slug":"loader"}],"extensions_truncated":false}
+```
+
+Thứ tự extension: `kind`, `slug`, `name` nếu biết, `version` nếu biết, rồi `core`
+(boolean, chỉ Joomla). Bỏ trường tên/phiên bản không biết, không dùng `null`; text
+hiện `?` nếu thiếu phiên bản. Kind của WordPress: `plugin`, `mu-plugin`, `theme`;
+Joomla: `component`, `module`, `plugin`, `template`, `package`, `library`; Drupal:
+`module`, `theme`, `profile`. Slug plugin Joomla là `group/name`; slug khác lấy từ
+tên thư mục hoặc basename metadata, không lấy đường dẫn do manifest khai báo.
+
+- Chỉ xét ROOTS hiện có và thư mục con trực tiếp, loại trùng bằng đường dẫn vật lý.
+  Bỏ thư mục site ứng viên, file metadata và thư mục trung gian trong site nếu là
+  symlink. Không quét cây đệ quy lần nữa. Khi nhiều dấu hiệu cùng tồn tại, ưu tiên
+  WordPress, rồi Joomla, rồi Drupal.
+- Đọc phiên bản core ở các file cố định. WordPress đọc **comment trong 8 KiB đầu**
+  của plugin/theme, có cả plugin một file; thư mục plugin không header thuộc
+  section 16, không được thêm vào kiểm kê. Vẫn liệt kê file PHP must-use không
+  header. File plugin/theme thường, không symlink được chọn sơ bộ bằng một batch
+  xargs/grep phân cách NUL cho mỗi loại, không đọc/parse lần lượt từng file. Grep
+  sơ bộ có thể đọc quá 8 KiB; chỉ parser comment có giới hạn mới chọn mục kiểm kê.
+  Không match là bình thường; grep lỗi thì bỏ cả phần ứng viên đã xuất của batch
+  đó, không hủy scan. Một file đối chứng khớp cố định trong WORK phân biệt không
+  match với lỗi qua các batch xargs chia theo giới hạn đối số; đường dẫn đối chứng
+  luôn bị loại trước khi đọc metadata. Không kiểm kê Joomla <3. Chỉ đọc manifest có
+  root extension/install của Joomla hiện đại tại các vị trí nông đã nêu.
+- Drupal 8+ dùng glob độ sâu cố định cho `.info.yml` trong modules/themes/profiles
+  và modules/themes của từng site, gồm submodule; Drupal 7 dùng `.info` trong
+  từng site. Không đọc `core/`, `tests/`, `node_modules/`. Đây là parser scalar đơn
+  giản, **không phải trình thông dịch XML/YAML/PHP đầy đủ**: không mở entity, tải
+  DTD, include, tính biểu thức, đọc giá trị YAML nhiều dòng hay truy vấn activation/database.
+- Giới hạn đọc/parse metadata là 8.192 byte cho header/metadata extension Drupal,
+  65.536 byte cho phiên bản core/manifest Joomla. Joomla thử prefix 512 byte trước,
+  chỉ dừng sớm khi cả ba trường metadata đã đóng ngoài comment/CDATA; nếu chưa đủ
+  thì đọc phần còn lại trong cùng giới hạn 64 KiB. Một lượt duyệt token lấy
+  name/version/author đầu tiên. Trường nằm sau giới hạn được coi là chưa biết.
+  Tên/slug/phiên bản chỉ giữ dòng đầu, bỏ nháy và khoảng trắng hai đầu, loại C0/DEL,
+  cắt còn **100 byte đầu vào**. Sau đó `json_str` sửa UTF-8 sai. Text in nguyên giá
+  trị scalar đã làm sạch (dòng extension không nhận là core còn hiện tên); không
+  áp dụng giới hạn 100 byte này cho root.
+- Joomla `core:true` chỉ nghĩa là **manifest tự khai author `Joomla! Project`**,
+  không xác minh toàn vẹn. Text luôn giữ mọi slug/phiên bản được chấp nhận: mỗi
+  extension bên thứ ba một dòng, nhóm tự nhận core gộp và ngắt dòng ở 200 byte.
+  Backdoor cũng tự khai author như vậy được; đừng loại nhóm này khỏi việc rà soát.
+- Tối đa MAXHITS (400) site và 400 extension/dòng report mỗi site. Chạm giới hạn
+  được báo trong text và `truncated:true` của section 19; giới hạn extension còn
+  đặt `extensions_truncated:true` tại site. Số đếm chỉ gồm mục đã chấp nhận, không
+  phải toàn bộ bản cài khi đã cắt bớt. Dòng core-claimed dài có thể chạm giới hạn
+  dòng trước khi đủ 400 mục. Không spawn process theo từng file extension.
+
+Đây là metadata chưa xác minh của file đã cài, không phải trạng thái bật/tắt hay
+thông tin lỗ hổng. Kiểm kê không so phiên bản, gắn cờ cũ, gọi mạng, chạy PHP, wp-cli
+hay drush. Thay file giữa lúc quét vẫn có race: kiểm tra file thường và symlink
+không phải snapshot nguyên tử hay thao tác mở với `O_NOFOLLOW`.
+
+### `section` — mọi section, gồm 2B, 5B, 19 và 18
+
+Thứ tự: `type`, `id`, `title`, `status`, `reason` nếu có, `findings`, `truncated`,
+rồi `inventory` chỉ ở section 19 (số bản ghi site đã xuất). Section 19 luôn có
+`findings:0`: kiểm kê không vào ARTIFACTS hay tổng số nhiễm/account.
 Xuất một bản ghi khi mở section kế tiếp; đóng section 18 trước summary.
+Thứ tự section là `1,2,2B,3,4,5,5B,6,7,8,9,10,11,12,13,14,15,16,17,19,18`:
+**tra bằng ID, không dựa vào vị trí**. Section 19 chạy trước 18 để SUMMARY luôn cuối.
 
 - `status`: `ran`, `skipped`, hoặc `not-requested`; `reason` giải thích vì sao
   không chạy. `ran` là đã thử chạy, **không** đảm bảo mọi lệnh thành công hoặc
   đọc được mọi file. Lần chạy không phải root không bị mô tả ngầm là kiểm đủ.
-- Không có root: section 6–12, 16, 17 là `skipped` với lý do chính xác `no webroots`.
+- Không có root: section 6–12, 16, 17, 19 là `skipped` với lý do chính xác `no webroots`.
+  Section 19 in `no webroots -- nothing to inventory`. Có root nhưng không thấy CMS
+  thì section 19 là `ran`, `inventory:0`, và text nói rõ không tìm thấy bản cài.
   Section 6 vẫn giữ phần quét thư mục tạm có sẵn, với khả năng chạy được báo riêng
   như trên; finding từ phạm vi này vẫn có thể xuất hiện. Trạng thái section mô tả
   khả năng quét webroot, không khẳng định mọi kiểm tra phụ đều bị bỏ qua, tương tự
@@ -141,14 +210,17 @@ Xuất một bản ghi khi mở section kế tiếp; đóng section 18 trước 
 ### `summary` — bản ghi cuối
 
 Thứ tự: `type`, `ended`, `sections`, `verdict_sections`, `skipped_sections`,
-`findings_total`. `ended` là UTC `Z`. `sections` ánh xạ mọi ID tới `{status,findings}`.
-`verdict_sections` liệt kê ID có `ran`, không phải các section đã được xác nhận
-độc lập là sạch; `skipped_sections` liệt kê các ID còn lại. `findings_total` là
-tổng số bản ghi finding, không phải số file nhiễm duy nhất.
+`findings_total`, `inventory_sites`. `ended` là UTC `Z`. `sections` ánh xạ mọi ID
+tới `{status,findings}`. `verdict_sections` liệt kê ID có `ran`, không phải section
+đã được xác nhận độc lập là sạch; `skipped_sections` liệt kê các ID còn lại.
+`findings_total` là tổng bản ghi finding, không phải số file nhiễm duy nhất.
+`inventory_sites` bằng `inventory` của section 19 và số bản ghi kiểm kê đã xuất,
+tách biệt với finding. Các trường bổ sung này vẫn giữ `schema:1`.
 
 ## Phạm vi và slug kiểm tra ổn định
 
-Cả 20 section đều có bản ghi section. Hiện xuất finding cho:
+Cả 21 section đều có bản ghi section. Section 19 chỉ xuất bản ghi kiểm kê.
+Hiện xuất finding cho:
 
 | Section | Slug `check` |
 |---|---|
@@ -201,25 +273,56 @@ excerpt hay timestamp, cũng không chứng minh finding biến mất là đã k
 ## Test và so sánh text khi không bật JSON
 
 ```bash
-bash tools/test-json.sh                       # extracted helpers only; workstation-safe
+bash tools/test-json.sh                       # JSON + inventory/filter helpers; workstation-safe
 bash tools/build-signatures.sh --check
 # Linux/CI only, never on a workstation with endpoint AV:
 bash tools/test-signatures.sh -v
 bash tools/verify-readonly.sh
 ```
 
-CI so commit Phase 1 `8bc6dbc` với scanner này không bật JSON trong từng distro
-container sạch, trước test tạo fixture. Giữ mọi section, chỉ che hàng process và
-socket của section 3/4, ngày header, uptime/load, tên WORK ngẫu nhiên và timestamp
-trong đúng lệnh lưu bằng chứng được in dưới NEXT STEPS:
+CI so commit Phase 2 `b4ae960` với scanner này không bật JSON trong từng distro
+container sạch, trước test tạo fixture. Chỉ bỏ khỏi **đầu ra MỚI** đúng đoạn từ
+dòng trống/dấu phân cách trước `## 19.` tới sát dòng trống/dấu phân cách trước
+`## 18.`, cùng đúng một dòng summary `CMS sites inventoried:`. Thiếu/trùng ranh
+giới hoặc có section khác nằm trong đoạn đó phải **FAIL**, không được lặng lẽ
+PASS. Giữ mọi section Phase 2, đặc biệt SUMMARY. Test helper an toàn cho máy trạm
+kiểm cả các đoạn ranh giới sai.
+
+Giữ các phần che cũ: hàng process/socket của section 3/4, ngày header, uptime/load,
+tên WORK ngẫu nhiên và timestamp trong đúng lệnh lưu bằng chứng dưới NEXT STEPS:
 `tar czf /root/evidence-YYYY-MM-DD-HHMM.tar.gz -T /tmp/tmp.<WORK>/cand`. Phần che
-timestamp này không sửa bằng chứng excerpt chứa văn bản tương tự. Lệnh chạy lại
-chính xác từ checkout có sẵn commit đó, không cần thêm mạng:
+timestamp không sửa bằng chứng excerpt. Lệnh chạy lại chính xác từ checkout đã có
+commit đó, không cần thêm mạng:
 
 ```bash
-git show 8bc6dbc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase1-scanner.sh'
-docker exec lab bash /src/tools/test-text-parity.sh /opt/phase1-scanner.sh
+git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
+docker exec lab bash /src/tools/test-text-parity.sh /opt/phase2-scanner.sh
+docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
 ```
+
+Test kiểm kê đối chiếu tập CMS/extension fixture vô hại chính xác, JSON nghiêm ngặt
+và text, rồi thêm dữ liệu quy mô lớn vào cây benchmark: một site WordPress với
+40 plugin, 40 header chính và **600 file PHP không header, mỗi file ~20 KiB**,
+cùng một site Joomla với **200 manifest kiểu core, mỗi file ~4 KiB**. Test kiểm
+cả hai site lớn thực sự có mặt trong report mới. Đo thời gian không JSON bằng
+`date +%s%N`: bảy lần xen kẽ mỗi scanner, in toàn bộ thời gian thô, hai giá trị tối
+thiểu và tỉ lệ. Nếu cặp chạy đầu dự báo cả bài test vượt tám phút, in lý do rồi
+chuyển xuống năm lần mỗi scanner. Tăng thời gian tối thiểu **trên 5% phải FAIL**,
+không có sàn thời gian tuyệt đối.
+
+Mỗi lần benchmark đặt `IR_TIME_SECTION19=1` cho cả hai phiên bản scanner. Chỉ bản
+mới dùng cờ này: hai timestamp bao quanh `inventory_run` in
+`section19 wall ns: N` **chỉ ra stderr**, không vào report/JSON. In thời gian từng
+lần của section này riêng và trong danh sách thô. Chi phí timestamp vẫn nằm trong
+tổng thời gian Phase 3; mặc định cờ tắt. Không đổi locale hay môi trường khác của
+scanner. `tools/test-inventory-helpers.sh` an toàn cho máy trạm còn yêu cầu chọn
+ứng viên từ 300 file không header ~20 KiB trong mười giây; wrapper riêng trong
+PATH đếm đúng một lần gọi grep (hai khi có theme). Test kiểm đường dẫn phân cách
+NUL, header nằm quá giới hạn, batch có match xen batch không match, bỏ đầu ra khi
+grep lỗi và kết quả manifest khi dừng sớm/đọc tiếp. Các test này không khởi chạy scanner.
+
+Timeout hay thiếu điều kiện Linux/root/Python/timeout không được báo thành bài
+test thành công. Python chỉ là dependency của test.
 
 `lab` phải là container Linux mới thuộc nhóm hỗ trợ, checkout mount chỉ đọc tại
 `/src`, đã cài GNU tool như CI, không có scan chạy cạnh tranh. Script so cả report
