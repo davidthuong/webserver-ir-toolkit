@@ -41,7 +41,7 @@ jobs:
       SC_VERSION: v0.10.0
       SC_SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: install shellcheck ${{ env.SC_VERSION }}
         run: |
@@ -63,7 +63,7 @@ jobs:
     env:
       IR_TEST_TIMEOUT: "600"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: every script parses
         run: |
@@ -121,7 +121,7 @@ jobs:
     steps:
       # Checked out on the runner and mounted in, not `container:` -- the
       # checkout action needs a newer glibc than CentOS 7 has.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # The repository is mounted read-only: neither test has any business
       # writing next to the code, and this makes that a fact rather than a habit.
