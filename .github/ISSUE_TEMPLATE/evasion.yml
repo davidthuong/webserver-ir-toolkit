@@ -1,0 +1,59 @@
+name: Signature evasion / Kỹ thuật né chữ ký
+description: Describe a missed technique using inert synthetic code only / Mô tả kỹ thuật bị bỏ sót chỉ bằng mã tổng hợp vô hại
+title: "[Evasion] "
+labels: [evasion, signature]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vietnamese reports are welcome. Never attach malware.
+        Báo cáo bằng tiếng Việt được hoan nghênh. Không bao giờ đính kèm mã độc.
+  - type: dropdown
+    id: technique-class
+    attributes:
+      label: Technique class / Nhóm kỹ thuật
+      description: Describe the technique, not the payload / Mô tả kỹ thuật, không phải payload
+      options:
+        - obfuscation/encoding
+        - dynamic call
+        - split across statements
+        - include/remote fetch
+        - client-side JS injection
+        - persistence outside webroot
+        - other
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        > [!CAUTION]
+        > NEVER paste a working shell or a real sample. Only provide a minimal synthetic
+        > reproduction that has the relevant property and is not functional. See [SECURITY.md](https://github.com/davidthuong/webserver-ir-toolkit/blob/main/SECURITY.md).
+        > TUYỆT ĐỐI KHÔNG dán shell hoạt động hoặc mẫu thật. Chỉ cung cấp mã tái hiện tổng hợp
+        > tối thiểu có đặc tính cần xét nhưng không hoạt động. Xem SECURITY.md. Không đính kèm tệp.
+  - type: textarea
+    id: synthetic-reproduction
+    attributes:
+      label: Minimal synthetic reproduction / Mã tái hiện tổng hợp tối thiểu
+      description: Paste only inert, nonfunctional synthetic code; no real malware or attachments / Chỉ dán mã tổng hợp vô hại không hoạt động; không mã độc thật hoặc tệp đính kèm
+      render: php
+    validations:
+      required: true
+  - type: input
+    id: filename
+    attributes:
+      label: Filename / Tên tệp
+      description: Give an anonymised filename, preserving the relevant extension / Ghi tên tệp đã ẩn danh, giữ phần mở rộng liên quan
+  - type: input
+    id: landing-path
+    attributes:
+      label: Landing path / Đường dẫn tệp xuất hiện
+      description: Anonymise the path; remove real hostnames, IPs and account names / Ẩn danh đường dẫn; xóa hostname, IP và tên tài khoản thật
+  - type: checkboxes
+    id: synthetic-confirmation
+    attributes:
+      label: Safety confirmation / Xác nhận an toàn
+      description: Confirm the reproduction is synthetic before submitting / Xác nhận mã tái hiện là tổng hợp trước khi gửi
+      options:
+        - label: This is synthetic and not a working shell / Đây là mã tổng hợp và không phải shell hoạt động
+          required: true

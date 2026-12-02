@@ -1,0 +1,62 @@
+name: Bug report / Báo lỗi
+description: Report a non-security bug in the toolkit / Báo lỗi không liên quan đến bảo mật của bộ công cụ
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vietnamese reports are welcome. Never attach malware.
+        Báo cáo bằng tiếng Việt được hoan nghênh. Không bao giờ đính kèm mã độc.
+        For security issues in the toolkit itself, follow [SECURITY.md](https://github.com/davidthuong/webserver-ir-toolkit/blob/main/SECURITY.md) instead of posting publicly.
+        Với lỗi bảo mật trong chính bộ công cụ, hãy làm theo SECURITY.md thay vì đăng công khai.
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: What happened / Điều đã xảy ra
+      description: Describe the observed behavior and steps to reproduce / Mô tả hành vi quan sát được và các bước tái hiện
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior / Hành vi mong đợi
+      description: Explain what should have happened / Giải thích kết quả đúng mong đợi
+    validations:
+      required: true
+  - type: textarea
+    id: command-line
+    attributes:
+      label: Command line used / Dòng lệnh đã dùng
+      description: Paste the command with hostnames, IPs, accounts, credentials and paths anonymised / Dán lệnh đã ẩn danh hostname, IP, tài khoản, thông tin xác thực và đường dẫn
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: os-bash-version
+    attributes:
+      label: OS and bash version / Hệ điều hành và phiên bản bash
+      description: Give the OS release and output of bash --version | head -1 / Ghi phiên bản hệ điều hành và kết quả bash --version | head -1
+    validations:
+      required: true
+  - type: input
+    id: panel-webserver
+    attributes:
+      label: Panel and web server / Panel và máy chủ web
+      description: Give names and versions, or state no panel / Ghi tên và phiên bản hoặc nêu rõ không có panel
+    validations:
+      required: true
+  - type: textarea
+    id: report-excerpt
+    attributes:
+      label: Anonymised report excerpt / Trích báo cáo đã ẩn danh
+      description: Remove real hostnames, IPs, accounts, credentials and identifying paths / Xóa hostname, IP, tài khoản, thông tin xác thực và đường dẫn định danh thật
+      render: text
+  - type: checkboxes
+    id: nonsecurity-confirmation
+    attributes:
+      label: Security routing / Phân loại bảo mật
+      description: Security issues in the toolkit must use the private channel in SECURITY.md / Lỗi bảo mật trong bộ công cụ phải dùng kênh riêng trong SECURITY.md
+      options:
+        - label: This is not a security issue in the toolkit (those go to SECURITY.md) / Đây không phải lỗi bảo mật trong bộ công cụ (lỗi đó theo SECURITY.md)
+          required: true
