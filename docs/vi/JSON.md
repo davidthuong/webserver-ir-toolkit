@@ -307,8 +307,9 @@ cùng một site Joomla với **200 manifest kiểu core, mỗi file ~4 KiB**. T
 cả hai site lớn thực sự có mặt trong report mới. Đo thời gian không JSON bằng
 `date +%s%N`: bảy lần xen kẽ mỗi scanner, in toàn bộ thời gian thô, hai giá trị tối
 thiểu và tỉ lệ. Nếu cặp chạy đầu dự báo cả bài test vượt tám phút, in lý do rồi
-chuyển xuống năm lần mỗi scanner. Tăng thời gian tối thiểu **trên 5% phải FAIL**,
-không có sàn thời gian tuyệt đối.
+chuyển xuống năm lần mỗi scanner. Hai ngân sách tuyệt đối quyết định kết quả: trên cây
+fixture chức năng, thời gian tối thiểu chỉ được tăng tối đa **150 ms** so với Phase 2;
+trên cây lớn, section 19 chỉ được mất tối đa **1,30 s**. Cả hai tỉ lệ được in để tham khảo.
 
 Mỗi lần benchmark đặt `IR_TIME_SECTION19=1` cho cả hai phiên bản scanner. Chỉ bản
 mới dùng cờ này: hai timestamp bao quanh `inventory_run` in

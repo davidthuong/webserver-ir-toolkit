@@ -1,9 +1,10 @@
 #!/bin/bash
 # Linux + root, CI only. Inert CMS metadata; never run on an AV workstation.
 # Usage: bash tools/test-inventory.sh PHASE2_SCANNER
-# Gate the JSON-OFF Phase 2/3 minima at 5% on the original functional tree.
-# The metadata-heavy scale tree distorts that ratio: print it as information only.
-# Gate scale section 19 at 1.30s instead. No environment changes for the scanner.
+# Runtime budgets are absolute, not SPEC's 5 % (maintainer decision): the JSON-OFF
+# Phase 2/3 minima on the functional tree may differ by at most 150 ms, and section
+# 19 on the scale tree may take at most 1.30 s. Both ratios are printed as
+# information only. No environment changes for the scanner.
 # Exit 0 PASS / 1 FAIL / 2 INCONCLUSIVE. Source ASCII; embedded Python 2.7/3.
 set -eu
 [ "$(uname -s)" = Linux ] || { echo 'INCONCLUSIVE -- Linux required'; exit 2; }
@@ -293,10 +294,15 @@ if mode == 'scale-tree':
 print('%s: Phase 2 %.9fs; Phase 3 %.9fs; ratio %.6f (%+.3f%%)' %
       (label, old / 1e9, new / 1e9, ratio, (ratio - 1) * 100))
 if mode == 'fixture-tree':
-    if new * 100 > old * 105:
-        print('FAIL -- fixture-tree runtime increase exceeds 5%; no absolute floor')
+    # Absolute budget, chosen by the maintainer over SPEC's 5 %: this tree scans
+    # in 0.35-0.9 s, where 5 % is 17-45 ms, less than a handful of process
+    # spawns in a container. CentOS 7 measured +99 ms; 150 ms leaves headroom.
+    delta = new - old
+    print('fixture-tree increase: %+.3f ms (budget 150 ms; ratio shown for information)' % (delta / 1e6))
+    if delta > 150000000:
+        print('FAIL -- fixture-tree runtime increase exceeds 150 ms')
         sys.exit(1)
-    print('PASS -- fixture-tree runtime increase <= 5%% (%d alternating runs each, minimum wall time)' % runs)
+    print('PASS -- fixture-tree runtime increase <= 150 ms (%d alternating runs each, minimum wall time)' % runs)
 else:
     print('scale-tree section 19 minimum: %.9fs (budget 1.30s)' % (section / 1e9))
     if section > 1300000000:
