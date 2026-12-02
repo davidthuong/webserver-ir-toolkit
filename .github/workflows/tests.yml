@@ -64,6 +64,8 @@ jobs:
       IR_TEST_TIMEOUT: "600"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: every script parses
         run: |
@@ -82,6 +84,12 @@ jobs:
         run: >
           bash .github/scripts/run-and-annotate.sh "JSON helpers / runner"
           bash tools/test-json.sh
+
+      - name: CMS inventory and minimum-runtime budget against Phase 2
+        run: |
+          git show b4ae960:webshell-triage.sh > "$RUNNER_TEMP/phase2-scanner.sh"
+          bash .github/scripts/run-and-annotate.sh "inventory / runner" \
+            sudo -E bash tools/test-inventory.sh "$RUNNER_TEMP/phase2-scanner.sh"
 
       # sudo, because that is how the scanner is run in the field and several
       # sections read paths only root can. -E keeps IR_TEST_TIMEOUT.
@@ -150,16 +158,21 @@ jobs:
           bash .github/scripts/run-and-annotate.sh "signature build / $IMAGE"
           docker exec lab bash /src/tools/build-signatures.sh --check
 
-      - name: no-JSON text parity against Phase 1 (clean container)
+      - name: no-JSON text parity against Phase 2 (clean container)
         run: |
-          git show 8bc6dbc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase1-scanner.sh'
+          git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
           bash .github/scripts/run-and-annotate.sh "text parity / $IMAGE" \
-            docker exec lab bash /src/tools/test-text-parity.sh /opt/phase1-scanner.sh
+            docker exec lab bash /src/tools/test-text-parity.sh /opt/phase2-scanner.sh
 
       - name: JSON pure helpers (including bash 4.2)
         run: >
           bash .github/scripts/run-and-annotate.sh "JSON helpers / $IMAGE"
           docker exec lab bash /src/tools/test-json.sh
+
+      - name: CMS inventory and minimum-runtime budget against Phase 2
+        run: >
+          bash .github/scripts/run-and-annotate.sh "inventory / $IMAGE"
+          docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
 
       - name: read-only guarantee
         run: >
