@@ -174,6 +174,7 @@ for JSON in '' "$LAB/root/out"; do
 done
 [ "$regression_failures" -eq 0 ] || { printf 'FAIL -- %s focused regressions\n' "$regression_failures"; exit 1; }
 bash "$HERE/tools/test-json-regressions.sh"
+bash "$HERE/tools/test-inventory-helpers.sh"
 printf -v ascii '%0200d' 0
 SECONDS=0
 for ((i=0; i<2000; i++)); do json_str "$ascii" >/dev/null; done
