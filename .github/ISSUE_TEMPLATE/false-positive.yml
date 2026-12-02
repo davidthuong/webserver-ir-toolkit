@@ -1,0 +1,47 @@
+name: False positive / Báo nhầm
+description: Report legitimate code incorrectly flagged by the scanner / Báo mã hợp lệ bị scanner đánh dấu nhầm
+title: "[False positive] "
+labels: [false-positive, signature]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vietnamese reports are welcome. Never attach malware.
+        Báo cáo bằng tiếng Việt được hoan nghênh. Không bao giờ đính kèm mã độc.
+        Share only a minimal clean-code excerpt with identifying data removed.
+        Chỉ chia sẻ đoạn mã sạch tối thiểu đã xóa thông tin định danh.
+  - type: input
+    id: software-version
+    attributes:
+      label: Software and version / Phần mềm và phiên bản
+      description: Name the CMS, plugin or library and its exact version / Ghi tên CMS, plugin hoặc thư viện và phiên bản chính xác
+    validations:
+      required: true
+  - type: input
+    id: relative-path
+    attributes:
+      label: File path inside the software / Đường dẫn tệp trong phần mềm
+      description: Use a relative path, not a real host or account path / Dùng đường dẫn tương đối, không dùng đường dẫn host hoặc tài khoản thật
+    validations:
+      required: true
+  - type: textarea
+    id: flagged-line
+    attributes:
+      label: Flagged line / Dòng bị đánh dấu
+      description: Paste the minimal legitimate code that triggered the finding / Dán đoạn mã hợp lệ tối thiểu gây ra kết quả báo nhầm
+      render: php
+    validations:
+      required: true
+  - type: input
+    id: scanner-section
+    attributes:
+      label: Scanner section / Mục của scanner
+      description: Give the section number, for example 6 or 16 / Ghi số mục, ví dụ 6 hoặc 16
+    validations:
+      required: true
+  - type: textarea
+    id: report-excerpt
+    attributes:
+      label: Report excerpt (optional) / Trích báo cáo (không bắt buộc)
+      description: Remove hostnames, IPs, account names, credentials and identifying paths / Xóa hostname, IP, tên tài khoản, thông tin xác thực và đường dẫn định danh
+      render: text

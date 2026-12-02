@@ -501,6 +501,7 @@ sub "systemd units modified in last ${DAYS}d"
 SDDIRS=(/etc/systemd/system /root/.config/systemd)
 [ -d /usr/lib/systemd/system ] && SDDIRS+=(/usr/lib/systemd/system)
 [ -d /lib/systemd/system ] && [ ! -L /lib ] && [ ! -L /lib/systemd ] && SDDIRS+=(/lib/systemd/system)
+# shellcheck disable=SC2227 # intended: 2>/dev/null silences find as a whole (missing dirs), not an action
 find "${SDDIRS[@]}" 2>/dev/null \
   -type f -mtime -"$DAYS" | cap
 sub "systemd units referencing tmp/curl/base64"

@@ -1,0 +1,62 @@
+name: Field correction / Sửa thông tin thực tế
+description: Correct a verified panel path or command / Sửa đường dẫn hoặc lệnh đã xác minh trên panel
+title: "[Field correction] "
+labels: [field-correction]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vietnamese reports are welcome. Never attach malware.
+        Báo cáo bằng tiếng Việt được hoan nghênh. Không bao giờ đính kèm mã độc.
+        Anonymise all hostnames, IPs, accounts and credentials before posting.
+        Ẩn danh mọi hostname, IP, tài khoản và thông tin xác thực trước khi đăng.
+  - type: dropdown
+    id: panel
+    attributes:
+      label: Panel / Bảng điều khiển
+      description: Choose the installed panel, or "No panel" / Chọn panel đang dùng hoặc "Không dùng panel"
+      options:
+        - DirectAdmin
+        - Plesk
+        - cPanel
+        - CyberPanel
+        - Virtualmin
+        - HestiaCP
+        - No panel / Không dùng panel
+        - other
+    validations:
+      required: true
+  - type: input
+    id: panel-version
+    attributes:
+      label: Panel version / Phiên bản panel
+      description: Give the exact version, or name another panel / Ghi phiên bản chính xác hoặc tên panel khác
+  - type: input
+    id: os-version
+    attributes:
+      label: OS and version / Hệ điều hành và phiên bản
+      description: Give the distribution and release / Ghi bản phân phối và phiên bản
+    validations:
+      required: true
+  - type: textarea
+    id: scanner-assumption
+    attributes:
+      label: What the scanner assumed / Scanner đã giả định điều gì
+      description: Quote the incorrect assumption and section / Trích giả định sai và mục tương ứng
+    validations:
+      required: true
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: What is actually true / Thông tin thực tế đúng
+      description: Provide the corrected path, command or anonymised log line / Cung cấp đường dẫn, lệnh hoặc dòng log đã ẩn danh đúng
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How verified / Cách đã xác minh
+      description: Describe the commands, observations and panel version that support the correction / Mô tả lệnh, quan sát và phiên bản panel làm bằng chứng
+    validations:
+      required: true

@@ -1,0 +1,71 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Phase 0 groundwork: AGENTS.md, CHANGELOG.md, Code of Conduct, bilingual issue forms,
+  PR template, labels script, CODEOWNERS, shellcheck CI job and Dependabot for GitHub Actions.
+
+## [0.1.0] - 2026-12-02
+
+### Added
+
+- Both-directions signature self-check: extract the shipped patterns, check compilation,
+  detection and clean controls, and read end-to-end findings back from the report. (#1)
+- Linux CI on six environments: Ubuntu runner as root, CentOS 7, AlmaLinux 8/9,
+  Debian 12 and Ubuntu 24.04; inconclusive checks fail CI. (#1)
+- Lab-only panel self-check with inert fixtures, explicit `--lab` opt-in and cleanup. (#1)
+- Detection for decoder calls prefixed by `eval("?>" . ...)`, backtick execution of
+  superglobals, client-filename uploads and a section 7 heuristic for request input
+  later passed to shell-command functions or backticks. (#1)
+- Joomla core integrity under `--checksums`: compare the exact official release,
+  report modified core files and added PHP in shipped directories, and explicitly
+  report releases that cannot be fetched as not verified. Untouched releases
+  3.10.12, 5.3.4 and 6.2.0 gave 0/0; all five planted changes were reported. (#2)
+- `tools/baseline.sh take|compare`: reuse roots from scanner reports or `--root`,
+  watch webroots and persistence points, report NEW / MODIFIED / REMOVED / PERMS,
+  prioritise PHP and persistence, and print the baseline hash for off-host keeping. (#3)
+- Baseline regression self-check in all six CI environments; a Virtualmin lab run
+  compared clean and detected a dropped PHP file. (#3)
+
+### Changed
+
+- README and ROADMAP lead with public-corpus measurements: 710 unique PHP samples
+  and ~33,700 clean PHP files; content-based detection rose from 455/710 to 483/710,
+  signatures from 369/710 to 373/710, with 0 false positives after fixing 8. (#1)
+- Document what synthetic-tree CI proves, what it cannot prove about panels, and
+  the limits of historical field verification; include section counts in the
+  read-only self-check verdict. (#1)
+- Record the Plesk re-check at 10/10 and limit `--http` verification to domain mapping
+  and fetching, not content comparison. (#2)
+- Baseline handling tracks only PHP under cache/tmp/logs/sessions, limits writes
+  to `/root/ir-baseline` (700) and a private temporary directory, and uses exit
+  0/1/2 for cron. (#3)
+
+### Fixed
+
+- Eight signature false positives, each covered by a clean fixture, and false
+  matches on backticks in clean-code docblocks in the new section 7 heuristic. (#1)
+- Plesk scheduled-task queries, nginx/Apache `.htaccess` reporting, database-derived
+  document roots, duplicate nested-root scans, summary zeroes and AllowOverride lookup. (#1)
+- cPanel document-root discovery, compressed and rotated access logs, duplicate log
+  reads, addon-root account attribution, PHP version probing, EasyApache config
+  lookup and failed WHM login reporting. (#1)
+- Imunify 8.x status/config inspection and ImunifyAV identification; replace the
+  diagnostic upload command with local service state to avoid sending host data. (#1)
+- `--http` domain discovery outside DirectAdmin, skipped or unreachable site
+  reporting, child-domain coverage, HTTP fallback and duplicate report lines. (#1)
+- CyberPanel and Virtualmin detection, Pure-FTPd process and syslog handling,
+  PAM-style ProFTPD logins and Apache virtual-host domain mapping. (#1)
+- Baseline cache/tmp exclusions that matched the whole path and lost non-PHP files
+  whenever a webroot was beneath a directory named `tmp`. (#3)
+- Replace a real account name in a code-comment example with a placeholder. (#4)
+
+[Unreleased]: https://github.com/davidthuong/webserver-ir-toolkit/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/davidthuong/webserver-ir-toolkit/commits/v0.1.0
