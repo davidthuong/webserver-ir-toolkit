@@ -6,3 +6,5 @@
 
 # CI: chạy trên runner Linux, bắt buộc LF
 *.yml   text eol=lf
+CODEOWNERS text eol=lf
+*.yaml text eol=lf
