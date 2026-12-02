@@ -7,7 +7,7 @@ DirectAdmin, Plesk, cPanel hoặc không panel, trên Apache, nginx, OpenLiteSpe
 LiteSpeed Enterprise.
 
 **Không có gì trong repo này xoá, di chuyển, chmod hay sửa bất kỳ file nào trên server được
-kiểm tra.** Scanner chỉ đọc và ghi ra một file báo cáo. Mọi bước có tính phá hoại đều để cho
+kiểm tra.** Scanner chỉ đọc và ghi report, cùng file JSON nếu được yêu cầu. Mọi bước có tính phá hoại đều để cho
 người đọc báo cáo tự quyết định.
 
 Đừng tin lời — chạy `bash tools/verify-readonly.sh` để tự kiểm chứng trên server của mình.
@@ -61,6 +61,7 @@ Tuỳ chọn:
 --days N        cửa sổ thời gian cho phần "file mới sửa" (mặc định 30)
 --root PATH     GIỚI HẠN scan vào đúng đường dẫn này; bỏ auto-detect (dùng nhiều lần được)
 --out FILE      chỗ ghi báo cáo (mặc định /root/triage-<host>-<time>.txt)
+--json FILE     ghi thêm JSON Lines vào file MỚI (từ chối file đã tồn tại/symlink)
 --checksums     đối chiếu core WordPress và Joomla với bản phát hành chính thức (chậm, check mạnh nhất)
 --http          gọi thêm HTTP tới từng site (section 17, mặc định tắt)
 --no-nice       không hạ ưu tiên CPU/IO
@@ -77,7 +78,9 @@ quyết định mọi biện pháp giảm thiểu khả dụng. Rồi tới **se
 An toàn, với một lưu ý — và lưu ý đó về **tải**, không phải về hư hỏng.
 
 **Không có gì trong webroot bị sửa.** Không `rm`, `mv`, `chmod`, `chown`, không sửa file tại chỗ.
-File duy nhất được ghi là report, nằm trong `/root`. Chính đảm bảo này là lý do script đáng chạy
+Đầu ra được ghi là report (mặc định trong `/root`), cùng file JSON nếu bạn yêu cầu.
+JSON được tạo độc quyền, chỉ ghi khi kết thúc; lần chạy bị ngắt có thể để lại file rỗng.
+Schema, phạm vi và giới hạn: [JSON.md](JSON.md). Chính đảm bảo này là lý do script đáng chạy
 giữa lúc đang xử lý sự cố, và nó được giữ có chủ đích — xem [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 **Chi phí thực sự là I/O.** Script đọc toàn bộ webroot trên máy. Trên shared server có hàng

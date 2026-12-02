@@ -103,8 +103,13 @@ installed extension against its own published package, where one can be found, i
 mechanical and is the input to every "is this vulnerable" question. Vulnerability data itself
 stays out of scope, see non-goals.
 
-**Machine-readable output.** A `--json` mode so findings can feed a ticketing system or be
-diffed between runs. The report is currently for human reading only.
+**Machine-readable output — implemented, partial finding coverage.** `--json FILE`
+produces JSON Lines with run/summary, all 20 section statuses, and findings for sections
+5, 6, 7, 8, 9, 12, 16 and 17. Section 6 includes shipped signature IDs; optional checks
+have explicit availability records. See [JSON.md](docs/en/JSON.md). Finding coverage for
+1, 2, 2B, 3, 4, 5B, 10, 11, 13, 14, 15 and 18 remains follow-up work. Phase 2 CI
+adds UTF-8/JSON, write-safety and no-JSON text-parity checks; this does not widen panel
+verification claims or replace the historical measurement evidence above.
 
 **Off-host baselines.** `tools/baseline.sh` keeps its baseline on the host it watches, so an
 attacker with root can rewrite both. It prints the baseline's hash for the operator to keep
