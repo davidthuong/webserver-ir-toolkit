@@ -55,12 +55,21 @@ malware-shaped files the test creates, and a file your AV removed looks exactly 
 scanner removed — which is why the script tracks paths that were already unreadable before the
 scan started and excludes them from the verdict instead of reporting a false failure.
 
-**Signature changes must be tested both ways.** If you touch the `$SIG` heredoc, run:
+**Signature changes must be tested both ways.** Add or edit a file in `signatures/`,
+not the generated `$SIG` heredoc. For a new signature, copy the template and use the
+next unused number (never reuse retired numbers):
 
 ```bash
+cp signatures/_template.sig signatures/022-your-pattern.sig
+# Edit the metadata, one POSIX ERE pattern, detect blocks and clean controls.
+bash tools/build-signatures.sh
+bash tools/build-signatures.sh --check
 bash tools/test-signatures.sh            # on a Linux host: both layers
-bash tools/test-signatures.sh --patterns-only   # anywhere else: patterns only
+# Anywhere else, use this INSTEAD of the full test; CI runs layer 2:
+bash tools/test-signatures.sh --patterns-only
 ```
+
+Format, retirement, and safe fixture guidance: [SIGNATURES.md](docs/en/SIGNATURES.md).
 
 It extracts the patterns from `webshell-triage.sh` itself rather than keeping a copy, so it
 cannot drift away from the code it tests. It checks three things a pattern set gets wrong:
@@ -79,13 +88,15 @@ noticing.
 | Exit | Meaning |
 |---|---|
 | 0 | pass |
-| 1 | fail — a miss, a false positive, or a pattern that does not compile |
-| 2 | inconclusive — patterns could not be extracted, or the scanner could not be run here |
+| 1 | fail — a miss (including its own pattern), a false positive, an unbuilt pattern, or a pattern that does not compile |
+| 2 | inconclusive — signature data could not be parsed, patterns could not be extracted, or the scanner could not be run here |
 
-**A new pattern needs a new fixture.** The script warns about any pattern no fixture
-exercises; an untested pattern is a claim, not a check. Add a minimal synthetic reproduction
-next to the others — something with the property the pattern looks for, that is not itself a
-working shell. Never commit real malware.
+**A new pattern needs detect and clean fixtures in its `.sig` file.** The test requires
+every detect block to match its own pattern, every active pattern to be present verbatim
+in the generated scanner, and every clean block to match no shipped pattern. It also warns
+about any shipped pattern no fixture exercises. Use the template workflow above for a
+minimal synthetic reproduction — something with the property the pattern looks for, that
+is not itself a working shell — and a clean near miss. Never commit real malware.
 
 State the results in the PR: how many shell forms detected, how many clean samples flagged.
 A pattern that adds one detection and two false positives is a regression.

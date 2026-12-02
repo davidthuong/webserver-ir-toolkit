@@ -58,3 +58,19 @@ A separate shellcheck job runs `shellcheck -S warning`, with its version pinned
 in `.github/workflows/tests.yml`. Intentional findings are disabled inline with
 a one-line reason. A green synthetic-tree run does not verify control-panel
 paths; panel changes still need lab evidence as described in CONTRIBUTING.md.
+
+## Adding or changing a signature
+
+Edit `signatures/NNN-slug.sig`, not the generated scanner heredoc. For a new
+signature, copy the template and edit its metadata, pattern and both controls
+before building. Never reuse a number, including a retired one. See
+[docs/en/SIGNATURES.md](docs/en/SIGNATURES.md) for the format.
+
+```bash
+cp signatures/_template.sig signatures/022-your-pattern.sig
+bash tools/build-signatures.sh
+bash tools/build-signatures.sh --check
+bash tools/test-signatures.sh --patterns-only -v
+```
+
+On Linux/CI, run the last command without `--patterns-only` to exercise layer 2.

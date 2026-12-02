@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Phase 0 groundwork: AGENTS.md, CHANGELOG.md, Code of Conduct, bilingual issue forms,
   PR template, labels script, CODEOWNERS, shellcheck CI job and Dependabot for GitHub Actions.
+- Numbered signature data files with metadata, detect and clean controls, a contributor template,
+  shared heuristic fixtures, and bilingual signature-format and safe-fixture guidance.
+- Signature build/check tool, shared bash 4.2 parser, own-pattern assertions, per-signature
+  verbose results, and a build-drift gate in all six CI environments.
+
+### Changed
+
+- Load signature-test fixtures from `signatures/` instead of inline heredocs; keep the scanner
+  byte-identical and single-file, the layer 2 checks unchanged, and the 22/22 detection and
+  0/24 clean-control counts. Contributors edit data, then regenerate the scanner at build time.
 
 ## [0.1.0] - 2026-12-02
 

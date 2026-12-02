@@ -186,15 +186,17 @@ pattern. Phương pháp, số liệu theo từng nguồn và giới hạn: [ROAD
 
 Chính bộ code sạch giữ cho pattern trung thực. Nó làm lộ tám lỗi báo nhầm trong bộ cũ — `is_email(`
 bị đọc thành `mail(`, `$this->_exec(` thành `exec(`, class `TimeZoneHelper` thành trang lưu trữ
-deface Zone-H — mỗi lỗi đã sửa và có một mẫu sạch canh giữ trong `tools/test-signatures.sh`.
+deface Zone-H — mỗi lỗi đã sửa và có một mẫu sạch canh giữ trong `signatures/`.
 
 Shell chia 2 bước, tách input và chỗ dùng nó ra nhiều câu lệnh
 (`$f = $_POST['a']; $f($_POST['b']);`, hoặc `$c = $_POST['c']; system($c);`) được bắt bằng cách
 yêu cầu **cả hai** nửa cùng nằm trong một file, thay vì bằng pattern một dòng.
 
-**Sửa `$SIG` thì phải test lại cả hai chiều** — chỉ một lệnh, và đã có sẵn trong repo:
+**Sửa signature trong `signatures/`, rồi build và test cả hai chiều** — định dạng ở
+[SIGNATURES.md](SIGNATURES.md):
 
 ```bash
+bash tools/build-signatures.sh
 bash tools/test-signatures.sh            # pattern, cộng scanner chạy đầu-cuối
 bash tools/test-signatures.sh --patterns-only   # khi không ở trên host Linux
 ```
