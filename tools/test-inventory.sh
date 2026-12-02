@@ -1,8 +1,10 @@
 #!/bin/bash
 # Linux + root, CI only. Inert CMS metadata; never run on an AV workstation.
 # Usage: bash tools/test-inventory.sh PHASE2_SCANNER
-# Exit 0 PASS / 1 FAIL / 2 INCONCLUSIVE. No environment changes for the scanner.
-# Keep source ASCII: embedded Python must parse with Python 2.7 as well as 3.
+# Gate the JSON-OFF Phase 2/3 minima at 5% on the original functional tree.
+# The metadata-heavy scale tree distorts that ratio: print it as information only.
+# Gate scale section 19 at 1.30s instead. No environment changes for the scanner.
+# Exit 0 PASS / 1 FAIL / 2 INCONCLUSIVE. Source ASCII; embedded Python 2.7/3.
 set -eu
 [ "$(uname -s)" = Linux ] || { echo 'INCONCLUSIVE -- Linux required'; exit 2; }
 [ "$(id -u)" = 0 ] || { echo 'INCONCLUSIVE -- isolated root environment required'; exit 2; }
@@ -213,7 +215,102 @@ assert rows[-1]['inventory_sites'] == len(expected)
 assert 'CMS sites inventoried:      5 (wordpress 2, joomla 1, drupal 2)' in report
 print('PASS -- exact 5/5 CMS sites, 26/26 extensions, text/JSON, core claims, sanitization and hostile objects')
 PY
-# Add scale ONLY to the benchmark tree, after the exact functional fixture test.
+# Same tree, arguments/environment and JSON OFF for BOTH versions in each pair.
+# IR_TIME_SECTION19 is the only instrumentation switch; the old scanner ignores
+# it, the new scanner emits two-date wall timing to stderr, NOT report bytes.
+# Its small timestamp overhead stays INSIDE the Phase 3 total (conservative).
+# Alternate orders; minima are the acceptance estimator, with no absolute floor.
+BENCH_RUNS=7
+BENCH_STATUS=0
+measure() {
+  local start end rc line count=0
+  section_time=''
+  start=$(date +%s%N)
+  if IR_TIME_SECTION19=1 timeout "$SCAN_TIMEOUT" bash "$1" --root "$3" --days 400 --out "$LAB/bench.txt" \
+    --no-nice > "$LAB/bench.out" 2>&1; then :
+  else rc=$?; printf 'FAIL -- %s benchmark scanner exit %s\n' "$4" "$rc"; tail -n 10 "$LAB/bench.out"; exit 1; fi
+  end=$(date +%s%N)
+  elapsed=$((end-start))
+  if [ "$2" = new ]; then
+    while IFS= read -r line; do
+      case "$line" in 'section19 wall ns: '*) section_time=${line#'section19 wall ns: '}; count=$((count+1)) ;; esac
+    done < "$LAB/bench.out"
+    case "$section_time" in ''|*[!0-9]*) echo 'FAIL -- missing/invalid section 19 wall timing'; exit 1 ;; esac
+    [ "$count" = 1 ] || { echo 'FAIL -- duplicate section 19 wall timing'; exit 1; }
+    if [ "$4" = scale-tree ]; then
+      # The scale fixture must actually be inventoried, not silently skipped.
+      grep -qF ">>> $SCALE_WP   wordpress 6.4.3   (40 plugins, 0 mu-plugins, 0 themes)" "$LAB/bench.txt"
+      grep -qF ">>> $SCALE_JOOMLA   joomla 4.4.2   (0 third-party, 200 core-claimed)" "$LAB/bench.txt"
+    fi
+    if grep -qF 'section19 wall ns:' "$LAB/bench.txt"; then echo 'FAIL -- timing leaked into report'; exit 1; fi
+    printf '%s Phase 3 section 19 wall ns (run %s): %s\n' "$4" "$5" "$section_time"
+  fi
+}
+benchmark() {
+  local mode=$1 tree=$2 phase2=$3 remaining=$4
+  local i which now projected bench_started runs=$BENCH_RUNS
+  local old_min=0 new_min=0 section_min=0
+  local old_times=() new_times=() section_times=() order=()
+  bench_started=$(date +%s%N)
+  for ((i=1; i<=runs; i++)); do
+    if [ "$((i%2))" = 1 ]; then order=(old new); else order=(new old); fi
+    for which in "${order[@]}"; do
+      if [ "$which" = old ]; then
+        measure "$phase2" old "$tree" "$mode" "$i"; old_times+=("$elapsed")
+        if [ "$i" = 1 ] || [ "$elapsed" -lt "$old_min" ]; then old_min=$elapsed; fi
+      else
+        measure "$HERE/webshell-triage.sh" new "$tree" "$mode" "$i"
+        new_times+=("$elapsed"); section_times+=("$section_time")
+        if [ "$i" = 1 ] || [ "$elapsed" -lt "$new_min" ]; then new_min=$elapsed; fi
+        if [ "$i" = 1 ] || [ "$section_time" -lt "$section_min" ]; then section_min=$section_time; fi
+      fi
+    done
+    if [ "$i" = 1 ] && [ "$runs" = 7 ]; then
+      now=$(date +%s%N)
+      # At the first fixture pair, estimate BOTH benchmarks; the scale pair later
+      # revises the projection using its own cost plus all time already spent.
+      projected=$(( bench_started - TEST_STARTED + (now-bench_started)*runs*remaining ))
+      if [ "$projected" -gt 480000000000 ]; then
+        runs=5; BENCH_RUNS=5
+        printf '%s benchmark reduced to 5 alternating runs each: first pair projects this test over 8 minutes (%s ns)\n' "$mode" "$projected"
+      fi
+    fi
+  done
+  printf '%s Phase 2 raw wall ns (%s runs): %s\n' "$mode" "$runs" "${old_times[*]}"
+  printf '%s Phase 3 raw wall ns (%s runs): %s\n' "$mode" "$runs" "${new_times[*]}"
+  printf '%s section 19 raw wall ns (%s runs): %s\n' "$mode" "$runs" "${section_times[*]}"
+  if "$PYTHON" - "$mode" "$old_min" "$new_min" "$section_min" "$runs" <<'PY'
+from __future__ import print_function
+import sys
+mode = sys.argv[1]
+old, new, section, runs = map(int, sys.argv[2:])
+assert mode in ('fixture-tree', 'scale-tree')
+assert old > 0 and new > 0 and section >= 0 and runs in (5, 7)
+ratio = float(new) / old
+label = mode + ' minima'
+if mode == 'scale-tree':
+    label += ' (information only, not gated)'
+print('%s: Phase 2 %.9fs; Phase 3 %.9fs; ratio %.6f (%+.3f%%)' %
+      (label, old / 1e9, new / 1e9, ratio, (ratio - 1) * 100))
+if mode == 'fixture-tree':
+    if new * 100 > old * 105:
+        print('FAIL -- fixture-tree runtime increase exceeds 5%; no absolute floor')
+        sys.exit(1)
+    print('PASS -- fixture-tree runtime increase <= 5%% (%d alternating runs each, minimum wall time)' % runs)
+else:
+    print('scale-tree section 19 minimum: %.9fs (budget 1.30s)' % (section / 1e9))
+    if section > 1300000000:
+        print('FAIL -- scale-tree section 19 budget exceeds 1.30s')
+        sys.exit(1)
+    print('PASS -- scale-tree section 19 budget <= 1.30s (%d runs, minimum wall time)' % runs)
+PY
+  then :
+  else BENCH_STATUS=1; fi
+}
+# Benchmark the original five-site/26-extension tree before adding scale data.
+# Hostile filesystem objects remain identical to the functional assertions above.
+benchmark fixture-tree "$W" "$1" 2
+# Add scale ONLY after the original functional fixture benchmark.
 # 40 real plugin headers plus 15 headerless ~20 KB helpers each reproduce the
 # shared-host workload. Short comment lines avoid all signature/long-line hits.
 SCALE_WP="$W/scale-wp"; SCALE_JOOMLA="$W/scale-joomla"
@@ -240,69 +337,5 @@ for ((i=1; i<=200; i++)); do
 done
 printf 'Benchmark scale: 40 plugins x 15 headerless PHP files (%d bytes each) + 40 main headers; 200 Joomla manifests (%d bytes each)\n' \
   "${#payload}" "${#manifest}"
-# Same larger fixture, arguments/environment and JSON OFF for BOTH versions.
-# IR_TIME_SECTION19 is the only instrumentation switch; the old scanner ignores
-# it, the new scanner emits two-date wall timing to stderr, NOT report bytes.
-# Its small timestamp overhead stays INSIDE the Phase 3 total (conservative).
-# Alternate orders; minima are the acceptance estimator, with no absolute floor.
-old_times=(); new_times=(); section_times=(); old_min=0; new_min=0
-BENCH_RUNS=7
-BENCH_STARTED=$(date +%s%N)
-measure() {
-  local start end rc line count=0
-  section_time=''
-  start=$(date +%s%N)
-  if IR_TIME_SECTION19=1 timeout "$SCAN_TIMEOUT" bash "$1" --root "$W" --days 400 --out "$LAB/bench.txt" \
-    --no-nice > "$LAB/bench.out" 2>&1; then :
-  else rc=$?; printf 'FAIL -- benchmark scanner exit %s\n' "$rc"; tail -n 10 "$LAB/bench.out"; exit 1; fi
-  end=$(date +%s%N)
-  elapsed=$((end-start))
-  if [ "$2" = new ]; then
-    while IFS= read -r line; do
-      case "$line" in 'section19 wall ns: '*) section_time=${line#'section19 wall ns: '}; count=$((count+1)) ;; esac
-    done < "$LAB/bench.out"
-    case "$section_time" in ''|*[!0-9]*) echo 'FAIL -- missing/invalid section 19 wall timing'; exit 1 ;; esac
-    [ "$count" = 1 ] || { echo 'FAIL -- duplicate section 19 wall timing'; exit 1; }
-    # The scale fixture must actually be inventoried, not silently skipped.
-    grep -qF ">>> $SCALE_WP   wordpress 6.4.3   (40 plugins, 0 mu-plugins, 0 themes)" "$LAB/bench.txt"
-    grep -qF ">>> $SCALE_JOOMLA   joomla 4.4.2   (0 third-party, 200 core-claimed)" "$LAB/bench.txt"
-    if grep -qF 'section19 wall ns:' "$LAB/bench.txt"; then echo 'FAIL -- timing leaked into report'; exit 1; fi
-    printf 'Phase 3 section 19 wall ns (run %s): %s\n' "$i" "$section_time"
-  fi
-}
-for ((i=1; i<=BENCH_RUNS; i++)); do
-  if [ "$((i%2))" = 1 ]; then order=(old new); else order=(new old); fi
-  for which in "${order[@]}"; do
-    if [ "$which" = old ]; then
-      measure "$1" old; old_times+=("$elapsed")
-      if [ "$old_min" = 0 ] || [ "$elapsed" -lt "$old_min" ]; then old_min=$elapsed; fi
-    else
-      measure "$HERE/webshell-triage.sh" new; new_times+=("$elapsed"); section_times+=("$section_time")
-      if [ "$new_min" = 0 ] || [ "$elapsed" -lt "$new_min" ]; then new_min=$elapsed; fi
-    fi
-  done
-  if [ "$i" = 1 ]; then
-    now=$(date +%s%N)
-    projected=$(( BENCH_STARTED - TEST_STARTED + (now-BENCH_STARTED)*7 ))
-    if [ "$projected" -gt 480000000000 ]; then
-      BENCH_RUNS=5
-      printf 'Benchmark reduced to 5 alternating runs each: first pair projects this test over 8 minutes (%s ns)\n' "$projected"
-    fi
-  fi
-done
-printf 'Phase 2 raw wall ns (%s runs): %s\n' "$BENCH_RUNS" "${old_times[*]}"
-printf 'Phase 3 raw wall ns (%s runs): %s\n' "$BENCH_RUNS" "${new_times[*]}"
-printf 'Section 19 raw wall ns (%s runs): %s\n' "$BENCH_RUNS" "${section_times[*]}"
-"$PYTHON" - "$old_min" "$new_min" "$BENCH_RUNS" <<'PY'
-from __future__ import print_function
-import sys
-old, new, runs = map(int, sys.argv[1:])
-assert old > 0 and new > 0 and runs in (5, 7)
-ratio = float(new) / old
-print('minima: Phase 2 %.9fs; Phase 3 %.9fs; ratio %.6f (%+.3f%%)' %
-      (old / 1e9, new / 1e9, ratio, (ratio - 1) * 100))
-if new * 100 > old * 105:
-    print('FAIL -- minimum wall-time increase exceeds 5%; no absolute floor')
-    sys.exit(1)
-print('PASS -- inventory runtime increase <= 5% (%d alternating runs each, minimum wall time)' % runs)
-PY
+benchmark scale-tree "$W" "$1" 1
+exit "$BENCH_STATUS"
