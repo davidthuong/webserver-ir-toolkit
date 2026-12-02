@@ -102,12 +102,63 @@ fi
 echo
 echo "running scanner, scoped to that tree only..."
 bash "$SCANNER" --root "$W" --days 400 --out "$REPORT" --no-nice >"$LAB/stdout.txt" 2>&1
-echo "scanner exit: $?   sections completed: $(grep -c '^## ' "$REPORT" 2>/dev/null || echo 0)"
+SCAN_RC=$?
+echo "scanner exit: $SCAN_RC   sections completed: $(grep -c '^## ' "$REPORT" 2>/dev/null || echo 0)"
+SCAN_INCOMPLETE=0; VERIFY_FAIL=0; TEXT_CHANGED=0
+[ "$SCAN_RC" = 0 ] || SCAN_INCOMPLETE=1
+snap "$LAB/after-text"
+if ! diff "$LAB/before.hash" "$LAB/after-text.hash" || ! diff "$LAB/before.meta" "$LAB/after-text.meta"; then
+  TEXT_CHANGED=1; echo 'text-only scan changed the tree (see diff above)'
+fi
 
+echo 'running scanner again with JSON outside the snapshot tree...'
+JSON_REPORT="$LAB/out.jsonl"
+bash "$SCANNER" --root "$W" --days 400 --out "$LAB/report-json.txt" \
+  --json "$JSON_REPORT" --no-nice >"$LAB/stdout-json.txt" 2>&1
+SCAN_RC=$?
+echo "JSON scanner exit: $SCAN_RC"
+[ "$SCAN_RC" = 0 ] || SCAN_INCOMPLETE=1
+if [ ! -s "$JSON_REPORT" ] \
+  || ! head -n 1 "$JSON_REPORT" | grep -qF '{"type":"run",' \
+  || ! tail -n 1 "$JSON_REPORT" | grep -qF '{"type":"summary",'; then
+  VERIFY_FAIL=1; echo 'FAIL -- JSON missing, empty or incomplete'
+fi
+
+# Refusal is required BEFORE scanning or touching a colliding report path.
+printf 'must-not-change\n' > "$LAB/existing"
+cp "$LAB/existing" "$LAB/expected"
+ln -s "$LAB/existing" "$LAB/link"
+for target in "$LAB/existing" "$LAB/link"; do
+  if bash "$SCANNER" --root "$W" --out "$target" --json "$target" --no-nice \
+    >"$LAB/refusal.out" 2>&1; then
+    VERIFY_FAIL=1; echo 'FAIL -- accepted an existing file or symlink as JSON'
+  fi
+  if ! cmp "$LAB/expected" "$LAB/existing" || [ ! -L "$LAB/link" ] \
+    || [ "$(readlink "$LAB/link")" != "$LAB/existing" ]; then
+    VERIFY_FAIL=1; echo 'FAIL -- refusal modified existing data or symlink'
+  fi
+done
+# New path equal to OUT, missing argument and missing parent must also fail early.
+for mode in collision missing-argument missing-parent dangling; do
+  case "$mode" in
+    collision) args=(--out "$LAB/collision" --json "$LAB/collision") ;;
+    missing-argument) args=(--json) ;;
+    missing-parent) args=(--json "$LAB/no-parent/file") ;;
+    dangling) ln -s "$LAB/dangling-target" "$LAB/dangling"
+              args=(--json "$LAB/dangling") ;;
+  esac
+  if bash "$SCANNER" --no-nice "${args[@]}" >"$LAB/refusal.out" 2>&1; then
+    VERIFY_FAIL=1; echo "FAIL -- accepted $mode"
+  fi
+done
+if [ -e "$LAB/collision" ] || [ -e "$LAB/dangling-target" ] || [ ! -L "$LAB/dangling" ]; then
+  VERIFY_FAIL=1; echo 'FAIL -- refusal created or changed a target'
+fi
 snap "$LAB/after"
 
 # --- verdict -----------------------------------------------------------------
-RC=0
+RC=$VERIFY_FAIL
+[ "$TEXT_CHANGED" = 0 ] || RC=1
 REAL_LOSS=0
 
 is_excluded() {
@@ -162,9 +213,16 @@ else
 fi
 
 echo
-if [ "$RC" = "0" ]; then
-  echo "PASS -- the scanner read this tree and left it byte-identical."
-  echo "        The only file it wrote was its report, outside the tree."
+if [ "$VERIFY_FAIL" = 1 ]; then
+  echo 'FAIL -- text-only parity, JSON output or write-safety assertions failed.'
+  exit 1
+elif [ "$RC" = 0 ] && [ "$SCAN_INCOMPLETE" = 1 ]; then
+  echo 'INCONCLUSIVE -- a scanner run did not complete successfully.'
+  exit 2
+elif [ "$RC" = "0" ]; then
+  echo "PASS -- both scans read this tree and left it byte-identical."
+  echo "        Only reports and the requested JSON were written outside the tree."
+  echo "        Existing files, symlinks, missing arguments and collisions were refused."
   exit 0
 elif [ "$REAL_LOSS" = "1" ]; then
   echo "FAIL -- a file that existed before the scan is gone afterwards."
