@@ -14,7 +14,7 @@ body:
     id: panel
     attributes:
       label: Panel / Bảng điều khiển
-      description: Choose the installed panel, or none / Chọn panel đang dùng hoặc none nếu không có
+      description: Choose the installed panel, or "No panel" / Chọn panel đang dùng hoặc "Không dùng panel"
       options:
         - DirectAdmin
         - Plesk
@@ -22,7 +22,7 @@ body:
         - CyberPanel
         - Virtualmin
         - HestiaCP
-        - none
+        - No panel / Không dùng panel
         - other
     validations:
       required: true
