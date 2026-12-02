@@ -532,13 +532,41 @@ inventory_regular() {
   done
 }
 inventory_load() {
-  local LC_ALL=C
+  local LC_ALL=C IFS='' bound=${2:-8192} size=${3:-1048577} line count=0 bytes=0 tail
+  local -a lines=() incomplete=()
   INV_DATA=''
-  inventory_regular "$1" || return 1
-  # -d NUL preserves LF; -n is a byte bound under this function-local C locale.
-  # Keep -n, NOT -N: -N skips NULs without counting them, defeating a byte bound
-  # on hostile NUL-heavy files. Preselection avoids this read for headerless PHP.
-  IFS= read -r -d '' -n "${2:-8192}" INV_DATA < "$1" 2>/dev/null || :
+  # Core-file callers have no find-validated location/size.
+  if [ "$#" -lt 3 ]; then inventory_regular "$1" || return 1; fi
+  # find already checked parents and file type; check again immediately before
+  # opening, including for files that vanished or became a FIFO/device link.
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  if [ "$size" -le 1048576 ]; then
+    # bash 4.2 read -n/-d does byte-at-a-time I/O; mapfile buffers regular files.
+    # At most 1 MiB is buffered (size selects the path, never rejects a file).
+    mapfile -n "$bound" lines < "$1" 2>/dev/null || return 1
+    [ "${#lines[@]}" -gt 0 ] || return 0
+    # mapfile truncates stored lines at NUL but continues with later lines.
+    # Bulk-remove every LF-terminated entry first: the x prefix distinguishes
+    # an empty NUL entry from no entry. Usually tail is empty, avoiding a shell
+    # loop per metadata line; otherwise stop at the first incomplete line.
+    # The helper tests compare this with read -d '' on each CI Bash, incl. 4.2.
+    incomplete=("${lines[@]/#/x}")
+    printf -v tail '%s' "${incomplete[@]/*$'\n'/}"
+    count=${#lines[@]}
+    if [ -n "$tail" ]; then
+      count=0
+      for line in "${lines[@]}"; do
+        count=$((count+1)); bytes=$((bytes+${#line}))
+        [[ "$line" = *$'\n' ]] && [ "$bytes" -lt "$bound" ] || break
+      done
+    fi
+    printf -v INV_DATA '%s' "${lines[@]:0:count}"
+    INV_DATA=${INV_DATA:0:bound}
+  else
+    # Rare huge files (and core reads with no find size) retain the strict byte
+    # bound. -N would skip NULs, so keep -n with the NUL delimiter instead.
+    IFS= read -r -d '' -n "$bound" INV_DATA < "$1" 2>/dev/null || :
+  fi
 }
 inventory_header() {
   local LC_ALL=C
@@ -681,24 +709,17 @@ inventory_xml() {
     else value+="<$token>"; fi
   done
 }
-# Joomla's three metadata fields normally precede its large file list. Try the
-# first 512 bytes, parsing comments/CDATA correctly before deciding to stop. If
-# any field is absent/incomplete, retain the original total 64 KiB read limit.
-# This avoids both byte-at-a-time I/O and rescanning the file list for core
-# manifests, without trusting a raw closing tag hidden in a comment or CDATA.
+# Joomla's metadata normally precedes its file list. Bound parsed data to 64 KiB,
+# then try parsing only the first 512 bytes before considering the full buffer.
+# Comments/CDATA, not raw closing tags, decide whether metadata is complete.
 inventory_manifest() {
-  local LC_ALL=C rest
-  INV_DATA=''
-  inventory_regular "$1" || return 1
-  {
-    IFS= read -r -d '' -n 512 INV_DATA || :
+  local LC_ALL=C
+  if [ "$#" -ge 2 ]; then inventory_load "$1" 65536 "$2" || return 1
+  else inventory_load "$1" 65536 || return 1; fi
+  inventory_xml "${INV_DATA:0:512}"
+  if [ "$INV_XML_COMPLETE" = 0 ] && [ "${#INV_DATA}" -gt 512 ]; then
     inventory_xml "$INV_DATA"
-    if [ "$INV_XML_COMPLETE" = 0 ] && [ "${#INV_DATA}" = 512 ]; then
-      IFS= read -r -d '' -n 65024 rest || :
-      INV_DATA+=$rest
-      inventory_xml "$INV_DATA"
-    fi
-  } < "$1" 2>/dev/null
+  fi
 }
 inventory_core() {
   local LC_ALL=C data=$2 re
@@ -765,48 +786,78 @@ inventory_add() {
   if [ "$INV_CMS" = joomla ] && [ "$INV_CORE" = true ]; then INV_CORE_TEXT=$core_text
   else INV_THIRD_LINES=$((INV_THIRD_LINES+1)); fi
 }
-# Coarse WP preselection: one xargs/grep batch for plugins and one for themes,
-# never one process per file. NUL-delimited paths stay opaque, including LF.
-# Only this fixed WORK file is written; site paths are read-only operands.
-inventory_candidates() {
-  local wanted=$1 file
-  local -a files=()
-  shift
-  for file; do
-    inventory_regular "$file" || continue
-    files+=("$file")
+# One bounded -P find per fixed extension location, never per file. START must
+# be absolute and every component inside INV_ROOT must be a real directory:
+# find -P itself would still resolve symlinks in START's intermediate components.
+# INV_FILES/INV_SIZES are caller-local indexed arrays; paths remain NUL-delimited.
+inventory_find() {
+  local minimum=$1 maximum=$2 pattern=$3 start parent record file relative safe
+  local -a starts=()
+  shift 3
+  INV_FILES=(); INV_SIZES=()
+  for start; do
+    [[ "$start" = /* ]] || continue
+    case "$start" in "$INV_ROOT"|"${INV_ROOT%/}/"*) ;; *) continue ;; esac
+    parent=$start; safe=1
+    while :; do
+      [ -d "$parent" ] && [ ! -L "$parent" ] || { safe=0; break; }
+      [ "$parent" != "$INV_ROOT" ] && [ "$parent" != / ] || break
+      parent=${parent%/*}; [ -n "$parent" ] || parent=/
+    done
+    [ "$safe" = 1 ] || continue
+    starts+=("$start")
   done
-  : > "$WORK/inventory.candidates"
-  [ "${#files[@]}" -gt 0 ] || return 0
-  if [ -z "$wanted" ]; then
-    # Must-use plugins are listed even without metadata, and are usually few.
-    printf '%s\0' "${files[@]+"${files[@]}"}" > "$WORK/inventory.candidates"
-  else
-    # A private matching control operand in every batch keeps no-match batches
-    # at exit 0. The consumer ignores this WORK-only control path. An error on
-    # one file (unreadable, vanished mid-scan) must not hide the matches grep
-    # did list for every other file, so the exit status is deliberately ignored.
-    printf '%s\n' "$wanted" > "$WORK/inventory.match"
-    printf '%s\0' "${files[@]+"${files[@]}"}" \
-      | xargs -0 -r grep -lZ -i -D skip -d skip -e "$wanted" -- "$WORK/inventory.match" \
-        > "$WORK/inventory.candidates" 2>/dev/null || :
-  fi
+  [ "${#starts[@]}" -gt 0 ] || return 0
+  # Drupal multisite directories are separate safe STARTs in ONE invocation,
+  # not a new walk through unrelated sites/*/files or one process per multisite.
+  find -P "${starts[@]}" -mindepth "$minimum" -maxdepth "$maximum" -type f -name "$pattern" \
+    ! -name '.*' -printf '%s %p\0' > "$WORK/inventory.files" 2>/dev/null || :
+  while IFS= read -r -d '' record; do
+    file=${record#* }; relative=${file#"${INV_ROOT%/}"/}
+    # Match the old globs: neither files nor any directory below START may be
+    # hidden. Do not put an attacker-controlled site path into a find pattern.
+    case "/$relative" in */.*) continue ;; esac
+    INV_FILES+=("$file"); INV_SIZES+=("${record%% *}")
+  done < "$WORK/inventory.files"
+}
+# Coarse WP preselection: one xargs/grep batch for plugins and one for themes.
+# Merge grep's ordered matches with find's arrays in O(files), retaining sizes.
+# An I/O error must not discard matches from other operands/batches; the bounded
+# header parser remains the final filter, even when grep exits 2.
+inventory_candidates() {
+  local wanted=$1 file index=0
+  local -a files=() sizes=()
+  shift
+  inventory_find "$@"
+  [ "${#INV_FILES[@]}" -gt 0 ] && [ -n "$wanted" ] || return 0
+  printf '%s\n' "$wanted" > "$WORK/inventory.match"
+  printf '%s\0' "${INV_FILES[@]+"${INV_FILES[@]}"}" \
+    | xargs -0 -r grep -lZ -i -D skip -d skip -e "$wanted" -- "$WORK/inventory.match" \
+      > "$WORK/inventory.candidates" 2>/dev/null || :
+  while IFS= read -r -d '' file; do
+    [ "$file" != "$WORK/inventory.match" ] || continue
+    while [ "$index" -lt "${#INV_FILES[@]}" ] && [ "${INV_FILES[$index]}" != "$file" ]; do
+      index=$((index+1))
+    done
+    [ "$index" -lt "${#INV_FILES[@]}" ] || break
+    files+=("$file"); sizes+=("${INV_SIZES[$index]}"); index=$((index+1))
+  done < "$WORK/inventory.candidates"
+  INV_FILES=("${files[@]+"${files[@]}"}"); INV_SIZES=("${sizes[@]+"${sizes[@]}"}")
 }
 inventory_extensions() {
-  local file relative slug kind base=${INV_ROOT%/} directory fallback format suffix
+  local file relative slug kind base=${INV_ROOT%/} directory fallback format suffix index location pattern depth
+  local -a INV_FILES=() INV_SIZES=()
   case "$INV_CMS" in
     wordpress)
       for kind in plugin mu-plugin theme; do
         case "$kind" in
-          plugin) inventory_candidates 'plugin name:' "$base"/wp-content/plugins/*/*.php \
-                    "$base"/wp-content/plugins/*.php ;;
-          mu-plugin) inventory_candidates '' "$base"/wp-content/mu-plugins/*.php ;;
-          theme) inventory_candidates 'theme name:' "$base"/wp-content/themes/*/style.css ;;
+          plugin) inventory_candidates 'plugin name:' 1 2 '*.php' "$base/wp-content/plugins" ;;
+          mu-plugin) inventory_candidates '' 1 1 '*.php' "$base/wp-content/mu-plugins" ;;
+          theme) inventory_candidates 'theme name:' 2 2 'style.css' "$base/wp-content/themes" ;;
         esac
-        while IFS= read -r -d '' file; do
-          [ "$file" != "$WORK/inventory.match" ] || continue
-          # Recheck filesystem objects at the bounded read boundary as well.
-          inventory_load "$file" || continue
+        for ((index=0; index<${#INV_FILES[@]}; index++)); do
+          file=${INV_FILES[$index]}
+          inventory_load "$file" 8192 "${INV_SIZES[$index]}" || continue
           relative=${file#"$base"/}; directory=${relative%/*}; slug=${directory##*/}
           case "$kind" in
             mu-plugin) slug=${file##*/}; slug=${slug%.php} ;;
@@ -817,47 +868,59 @@ inventory_extensions() {
           [ "$kind" = mu-plugin ] || [ -n "$INV_NAME" ] || continue
           INV_CORE=false; inventory_add "$kind" "$slug"
           [ "$INV_EXT_TRUNCATED" = false ] || break
-        done < "$WORK/inventory.candidates"
+        done
         [ "$INV_EXT_TRUNCATED" = false ] || break
       done ;;
     joomla)
-      for file in "$base"/administrator/components/com_*/*.xml \
-                  "$base"/modules/mod_*/mod_*.xml "$base"/administrator/modules/mod_*/mod_*.xml \
-                  "$base"/plugins/*/*/*.xml "$base"/templates/*/templateDetails.xml \
-                  "$base"/administrator/templates/*/templateDetails.xml \
-                  "$base"/administrator/manifests/packages/*.xml \
-                  "$base"/administrator/manifests/libraries/*.xml; do
-        inventory_manifest "$file" || continue
-        [ "$INV_XML_OK" = 1 ] || continue
-        relative=${file#"$base"/}; directory=${relative%/*}; slug=${directory##*/}
-        case "$relative" in
-          administrator/components/*) kind=component ;;
-          modules/*|administrator/modules/*) kind=module ;;
-          plugins/*) kind=plugin; slug=${relative#plugins/}; slug=${slug%/*} ;;
-          templates/*|administrator/templates/*) kind=template ;;
-          administrator/manifests/packages/*) kind=package; slug=${file##*/}; slug=${slug%.xml} ;;
-          *) kind=library; slug=${file##*/}; slug=${slug%.xml} ;;
+      for location in administrator/components modules administrator/modules plugins templates \
+                      administrator/templates administrator/manifests/packages administrator/manifests/libraries; do
+        depth=2; pattern='*.xml'
+        case "$location" in
+          modules|administrator/modules) pattern='mod_*.xml' ;;
+          plugins) depth=3 ;;
+          templates|administrator/templates) pattern=templateDetails.xml ;;
+          administrator/manifests/*) depth=1 ;;
         esac
-        inventory_add "$kind" "$slug"
+        inventory_find "$depth" "$depth" "$pattern" "$base/$location"
+        for ((index=0; index<${#INV_FILES[@]}; index++)); do
+          file=${INV_FILES[$index]}
+          relative=${file#"$base"/}; directory=${relative%/*}; slug=${directory##*/}
+          case "$location" in
+            administrator/components) [[ "$slug" = com_* ]] || continue; kind=component ;;
+            modules|administrator/modules) [[ "$slug" = mod_* ]] || continue; kind=module ;;
+            plugins) kind=plugin; slug=${relative#plugins/}; slug=${slug%/*} ;;
+            templates|administrator/templates) kind=template ;;
+            administrator/manifests/packages) kind=package; slug=${file##*/}; slug=${slug%.xml} ;;
+            *) kind=library; slug=${file##*/}; slug=${slug%.xml} ;;
+          esac
+          inventory_manifest "$file" "${INV_SIZES[$index]}" || continue
+          [ "$INV_XML_OK" = 1 ] || continue
+          inventory_add "$kind" "$slug"
+          [ "$INV_EXT_TRUNCATED" = false ] || break
+        done
         [ "$INV_EXT_TRUNCATED" = false ] || break
       done ;;
     drupal)
       format=yml; suffix=.info.yml
       if [ "$INV_DRUPAL7" = 1 ]; then format=info; suffix=.info; fi
-      for directory in "$base"/modules "$base"/themes "$base"/profiles \
-                       "$base"/sites/*/modules "$base"/sites/*/themes; do
+      for location in modules themes profiles sites; do
         # Drupal 7 uses only site-local .info metadata, never modern top-level dirs.
-        if [ "$INV_DRUPAL7" = 1 ]; then
-          case "$directory" in "$base"/sites/*) ;; *) continue ;; esac
+        [ "$INV_DRUPAL7" != 1 ] || [ "$location" = sites ] || continue
+        if [ "$location" = sites ]; then
+          inventory_find 2 4 "*$suffix" "$base"/sites/*/modules "$base"/sites/*/themes
+        else
+          inventory_find 2 4 "*$suffix" "$base/$location"
         fi
-        fallback=module
-        case "$directory" in */themes) fallback=theme ;; */profiles) fallback=profile ;; esac
-        for file in "$directory"/*/*"$suffix" "$directory"/*/*/*"$suffix" \
-                    "$directory"/*/*/*/*"$suffix"; do
+        for ((index=0; index<${#INV_FILES[@]}; index++)); do
+          file=${INV_FILES[$index]}
           # The suffix is .info.yml for modern Drupal, .info for Drupal 7.
           relative=${file#"$base"/}
           case "/$relative" in */tests/*|*/node_modules/*) continue ;; esac
-          inventory_load "$file" || continue
+          directory=$relative
+          if [ "$location" = sites ]; then directory=${relative#sites/}; directory=${directory#*/}; fi
+          fallback=module
+          case "$directory" in themes/*) fallback=theme ;; profiles/*) fallback=profile ;; esac
+          inventory_load "$file" 8192 "${INV_SIZES[$index]}" || continue
           inventory_info "$INV_DATA" "$fallback" "$format"
           slug=${file##*/}; slug=${slug%.yml}; slug=${slug%.info}; INV_CORE=false
           inventory_add "$INV_KIND" "$slug"

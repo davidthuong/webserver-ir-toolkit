@@ -107,6 +107,27 @@ assert_value "$INV_DATA" $'first\nsecond' nul-prefix
 printf '\303\251\303\251\303\251' > "$LAB/bounded"
 inventory_load "$LAB/bounded" 3
 assert_value "$INV_DATA" $'\303\251\303' byte-not-character-bound
+# Compare the buffered path with the original NUL-delimited read on this Bash
+# (including 4.2 in CI). Nothing after NUL may be shifted into the byte prefix.
+for prefix in '' first $'first\nsecond' $'first\nsecond\n'; do
+  for bound in 3 8 8192 65536; do
+    printf '%s\000hidden-on-same-line\nlater-line\n' "$prefix" > "$LAB/bounded"
+    expected=''
+    IFS= read -r -d '' -n "$bound" expected < "$LAB/bounded" || :
+    inventory_load "$LAB/bounded" "$bound" 128
+    assert_value "$INV_DATA" "$expected" mapfile-versus-read-nul-prefix
+  done
+done
+printf 'first\nsecond\n' > "$LAB/bounded"
+inventory_load "$LAB/bounded" 8192 13
+assert_value "$INV_DATA" $'first\nsecond\n' buffered-preserves-final-lf
+printf '\303\251\303\251\303\251' > "$LAB/bounded"
+inventory_load "$LAB/bounded" 3 6
+assert_value "$INV_DATA" $'\303\251\303' buffered-byte-not-character-bound
+printf '%s\n/* Plugin Name: Too late */\n' "$padding" > "$LAB/bounded"
+inventory_load "$LAB/bounded" 8192 9000
+inventory_header "$INV_DATA" 'Plugin Name'
+assert_value "$INV_NAME" '' buffered-header-past-8192-excluded
 # Early-stop manifests must give exactly the same fields as the original full
 # bounded load, including when tempting raw tags are only comments or CDATA.
 manifest_head='<extension><name>Example</name><version>4.4.2</version><author>Joomla! Project</author>'
@@ -120,14 +141,19 @@ for manifest in \
   inventory_load "$LAB/manifest" 65536
   inventory_xml "$INV_DATA"
   expected="$INV_XML_OK|$INV_NAME|$INV_VERSION|$INV_CORE"
-  inventory_manifest "$LAB/manifest"
-  assert_value "$INV_XML_OK|$INV_NAME|$INV_VERSION|$INV_CORE" "$expected" manifest-early-stop-parity
-  [ "${#INV_DATA}" -le 65536 ] || { echo 'FAIL -- manifest byte bound'; exit 1; }
+  for size in 1048576 1048577; do
+    inventory_manifest "$LAB/manifest" "$size"
+    assert_value "$INV_XML_OK|$INV_NAME|$INV_VERSION|$INV_CORE" "$expected" manifest-early-stop-parity
+    [ "${#INV_DATA}" -le 65536 ] || { echo 'FAIL -- manifest byte bound'; exit 1; }
+  done
 done
 # NUL must terminate the stored manifest, not shift later bytes into the prefix.
 printf '%s\000<version>wrong</version>' "$manifest_head" > "$LAB/manifest"
-inventory_manifest "$LAB/manifest"
-assert_value "$INV_VERSION" 4.4.2 manifest-nul-boundary
+for size in 1048576 1048577; do
+  inventory_manifest "$LAB/manifest" "$size"
+  assert_value "$INV_VERSION" 4.4.2 manifest-nul-boundary
+  assert_value "$INV_DATA" "$manifest_head" manifest-nul-stops-stored-data
+done
 # Reproduce the scale regression through the real WP extension path (not just
 # the parser). Each ~20 KB file has many short lines but NO metadata header.
 # A PATH-local wrapper counts grep processes, forwarding all actual matching to
@@ -147,7 +173,17 @@ wp_scale_test() {
     done
   done
   local IR_REAL_GREP IR_GREP_COUNT="$LAB/grep.count" IR_GREP_FAILURE=0
+  local IR_REAL_FIND IR_FIND_COUNT="$LAB/find.count"
   IR_REAL_GREP=$(command -v grep)
+  IR_REAL_FIND=$(command -v find)
+  cat > "$LAB/bin/find" <<'WRAPPER'
+#!/bin/bash
+printf '.\n' >> "$IR_FIND_COUNT"
+exec "$IR_REAL_FIND" "$@"
+WRAPPER
+  chmod +x "$LAB/bin/find"
+  export IR_REAL_FIND IR_FIND_COUNT
+  : > "$IR_FIND_COUNT"
   cat > "$LAB/bin/grep" <<'WRAPPER'
 #!/bin/bash
 printf '.\n' >> "$IR_GREP_COUNT"
@@ -170,6 +206,9 @@ WRAPPER
   printf 'WP candidate regression: 0/300 selected, %d grep process(es), %d ns (limit 10000000000 ns)\n' "$count" "$elapsed"
   assert_value "${#INV_KINDS[@]}" 0 headerless-files-not-selected
   assert_value "$count" 1 one-grep-for-300-files
+  count=0
+  while IFS= read -r file; do count=$((count+1)); done < "$IR_FIND_COUNT"
+  assert_value "$count" 1 one-find-for-300-files
   [ "$elapsed" -lt 10000000000 ] || { echo 'FAIL -- headerless WP candidate path exceeds 10 seconds'; exit 1; }
   # NUL-delimited paths, case-insensitive filtering, 8 KiB selection and mu-plugin
   # fallback all exercise the same helper path, without starting the scanner.
@@ -179,15 +218,24 @@ WRAPPER
   printf '%s\n/* Plugin Name: Too late */\n' "$payload" > "$INV_ROOT/wp-content/plugins/late.php"
   printf '// inert must-use file without metadata\n' > "$INV_ROOT/wp-content/mu-plugins/loader.php"
   printf '/* tHeMe NaMe: Quiet\nVersion: 3.4\n*/\n' > "$INV_ROOT/wp-content/themes/quiet/style.css"
-  : > "$IR_GREP_COUNT"
+  : > "$IR_GREP_COUNT"; : > "$IR_FIND_COUNT"
   PATH="$LAB/bin:$PATH" IR_REAL_GREP=$IR_REAL_GREP IR_GREP_COUNT=$IR_GREP_COUNT \
     IR_GREP_FAILURE=0 inventory_extensions
   assert_value "${#INV_KINDS[@]}" 4 candidate-exact-count
-  assert_value "${INV_SLUGS[*]}" 'line space name loader quiet' candidate-order-and-paths
-  assert_value "${INV_VERSIONS[*]}" '2.3 1.2  3.4' candidate-versions-and-mu-fallback
+  # find order is filesystem-dependent; compare complete slug/version pairs,
+  # not parallel strings whose association could accidentally be swapped.
+  local actual_pairs expected_pairs
+  expected_pairs=$'line|2.3\nloader|\nquiet|3.4\nspace name|1.2'
+  actual_pairs=$(for ((i=0; i<${#INV_SLUGS[@]}; i++)); do
+    printf '%s|%s\n' "${INV_SLUGS[$i]}" "${INV_VERSIONS[$i]}"
+  done | LC_ALL=C sort)
+  assert_value "$actual_pairs" "$expected_pairs" candidate-paths-versions-and-mu-fallback
   count=0
   while IFS= read -r file; do count=$((count+1)); done < "$IR_GREP_COUNT"
   assert_value "$count" 2 two-grep-processes-with-themes
+  count=0
+  while IFS= read -r file; do count=$((count+1)); done < "$IR_FIND_COUNT"
+  assert_value "$count" 3 three-finds-for-three-wp-locations
   # xargs may split long operand lists at ARG_MAX. No-match-only batches must
   # not discard real matches in another batch (both grep 1/2 become xargs 123).
   local IR_REAL_XARGS
@@ -201,7 +249,10 @@ WRAPPER
   PATH="$LAB/bin:$PATH" IR_REAL_GREP=$IR_REAL_GREP IR_GREP_COUNT=$IR_GREP_COUNT \
     IR_REAL_XARGS=$IR_REAL_XARGS IR_GREP_FAILURE=0 inventory_extensions
   assert_value "${#INV_KINDS[@]}" 4 mixed-match-and-no-match-batches
-  assert_value "${INV_VERSIONS[*]}" '2.3 1.2  3.4' batched-header-versions
+  actual_pairs=$(for ((i=0; i<${#INV_SLUGS[@]}; i++)); do
+    printf '%s|%s\n' "${INV_SLUGS[$i]}" "${INV_VERSIONS[$i]}"
+  done | LC_ALL=C sort)
+  assert_value "$actual_pairs" "$expected_pairs" batched-header-versions
   # grep exit 2 (one unreadable or vanished file) must not abort the site and
   # must not hide what grep did list: listed files still go through the header
   # parser, which remains the real filter.
@@ -217,6 +268,129 @@ WRAPPER
   assert_value "$ok" yes grep-error-listed-files-still-need-a-header
 }
 wp_scale_test
+# Fixed-depth enumeration, hostile filesystem objects and buffered/huge routing.
+# Only sourced helpers run; fixtures are inert, including the >1 MiB main file.
+inventory_fs_test() (
+  local INV_ROOT="$LAB/fs [*?]" INV_CMS=wordpress WORK=$LAB MAXHITS=400 INV_DRUPAL7=0
+  local INV_CORE_TEXT='' INV_THIRD_LINES=0 INV_EXT_TRUNCATED=false
+  local -a INV_KINDS=() INV_SLUGS=() INV_NAMES=() INV_VERSIONS=() INV_CORES=()
+  local -a INV_FILES=() INV_SIZES=()
+  local file directory actual read_loads=0 mapfile_loads=0 find_calls=0 arg
+  find() { find_calls=$((find_calls+1)); command find "$@"; }
+  reset_inventory() {
+    INV_KINDS=(); INV_SLUGS=(); INV_NAMES=(); INV_VERSIONS=(); INV_CORES=()
+    INV_CORE_TEXT=''; INV_THIRD_LINES=0; INV_EXT_TRUNCATED=false
+  }
+  inventory_pairs() {
+    local i
+    for ((i=0; i<${#INV_SLUGS[@]}; i++)); do
+      printf '%s|%s|%s\n' "${INV_KINDS[$i]}" "${INV_SLUGS[$i]}" "${INV_VERSIONS[$i]}"
+    done | LC_ALL=C sort
+  }
+  mkdir -p "$INV_ROOT/wp-content/plugins/visible/deeper" "$INV_ROOT/wp-content/plugins/.hidden" \
+    "$INV_ROOT/wp-content/themes/visible" "$INV_ROOT/wp-content/themes/.hidden" \
+    "$INV_ROOT/wp-content/mu-plugins" "$LAB/outside/subdir"
+  for file in "$INV_ROOT/wp-content/plugins/visible/main.php" \
+    "$INV_ROOT/wp-content/plugins/.hidden/hidden.php" "$INV_ROOT/wp-content/plugins/.hidden.php" \
+    "$INV_ROOT/wp-content/plugins/visible/.hidden.php" "$INV_ROOT/wp-content/plugins/visible/deeper/deep.php" \
+    "$LAB/outside/linked.php" "$LAB/outside/subdir/linked.php"; do
+    printf '/* Plugin Name: Visible\nVersion: 1.2\n*/\n' > "$file"
+  done
+  printf '// no metadata\n' > "$INV_ROOT/wp-content/mu-plugins/loader.php"
+  for directory in visible .hidden; do
+    printf '/* Theme Name: Visible\nVersion: 2.3\n*/\n' > "$INV_ROOT/wp-content/themes/$directory/style.css"
+  done
+  mkfifo "$INV_ROOT/wp-content/plugins/fifo.php"
+  MSYS=winsymlinks:sys ln -s /dev/zero "$INV_ROOT/wp-content/plugins/zero.php"
+  MSYS=winsymlinks:sys ln -s "$LAB/outside" "$INV_ROOT/wp-content/plugins/linked"
+  inventory_extensions
+  actual=$(inventory_pairs)
+  assert_value "$actual" $'mu-plugin|loader|\nplugin|visible|1.2\ntheme|visible|2.3' dot-depth-fifo-device-intermediate-symlink
+  if inventory_load "$INV_ROOT/wp-content/plugins/fifo.php" 8192 0; then
+    echo 'FAIL -- FIFO passed the final load check'; exit 1
+  fi
+  if inventory_load "$INV_ROOT/wp-content/plugins/zero.php" 8192 0; then
+    echo 'FAIL -- device symlink passed the final load check'; exit 1
+  fi
+  assert_value "$find_calls" 3 wp-one-find-per-location
+  # A symlink in START, its parents, or INV_ROOT must prevent any enumeration.
+  find_calls=0
+  MSYS=winsymlinks:sys ln -s "$LAB/outside" "$INV_ROOT/start-link"
+  inventory_find 1 1 '*.php' "$INV_ROOT/start-link"
+  assert_value "${#INV_FILES[@]}" 0 symlinked-start-directory
+  inventory_find 1 1 '*.php' "$INV_ROOT/start-link/subdir"
+  assert_value "${#INV_FILES[@]}" 0 symlinked-start-intermediate
+  MSYS=winsymlinks:sys ln -s "$INV_ROOT" "$LAB/site-link"
+  INV_ROOT="$LAB/site-link" inventory_find 1 2 '*.php' "$LAB/site-link/wp-content/plugins"
+  assert_value "${#INV_FILES[@]}" 0 symlinked-site-start
+  inventory_find 1 1 '*.php' relative-start
+  assert_value "${#INV_FILES[@]}" 0 start-must-be-absolute
+  assert_value "$find_calls" 0 unsafe-start-never-spawns-find
+  # Instrument builtins only in this subshell. A size from find must select the
+  # slow bounded read for a huge file, not discard it or buffer the whole file.
+  mkdir -p "$LAB/huge/wp-content/plugins/large"
+  printf -v long '%01048577d' 0
+  printf '/* Plugin Name: Large\nVersion: 9.8\n*/\n%s\n' "$long" > "$LAB/huge/wp-content/plugins/large/main.php"
+  read() {
+    for arg; do :; done
+    if [ "$arg" = INV_DATA ]; then read_loads=$((read_loads+1)); fi
+    builtin read "$@"
+  }
+  mapfile() { mapfile_loads=$((mapfile_loads+1)); builtin mapfile "$@"; }
+  reset_inventory
+  INV_ROOT="$LAB/huge" inventory_extensions
+  assert_value "$(inventory_pairs)" 'plugin|large|9.8' huge-main-file-not-dropped
+  assert_value "$read_loads" 1 huge-file-uses-bounded-read
+  assert_value "$mapfile_loads" 0 huge-file-does-not-use-mapfile
+  inventory_load "$INV_ROOT/wp-content/plugins/visible/main.php" 8192 1048576
+  assert_value "$read_loads" 1 small-file-does-not-use-read
+  assert_value "$mapfile_loads" 1 threshold-inclusive-uses-mapfile
+  : > "$LAB/empty"
+  inventory_load "$LAB/empty" 8192 0
+  assert_value "$INV_DATA" '' empty-buffered-file
+  unset -f read mapfile
+  INV_CMS=joomla
+  for directory in administrator/components/com_visible modules/mod_visible administrator/modules/mod_admin \
+    plugins/content/visible templates/visible administrator/templates/admin \
+    administrator/manifests/packages administrator/manifests/libraries \
+    administrator/components/other modules/other plugins/.hidden/visible templates/.hidden; do
+    mkdir -p "$INV_ROOT/$directory"
+    case "$directory" in
+      *templates/*) file=templateDetails.xml ;;
+      *modules/*) file=mod_visible.xml ;;
+      *) file=visible.xml ;;
+    esac
+    printf '<extension><name>Visible</name><version>3.4</version><author>Example</author></extension>\n' > "$INV_ROOT/$directory/$file"
+  done
+  printf '<extension><name>Hidden</name></extension>\n' > "$INV_ROOT/administrator/components/com_visible/.hidden.xml"
+  reset_inventory; find_calls=0; inventory_extensions
+  assert_value "$find_calls" 8 joomla-one-find-per-location
+  assert_value "$(inventory_pairs)" $'component|com_visible|3.4\nlibrary|visible|3.4\nmodule|mod_admin|3.4\nmodule|mod_visible|3.4\npackage|visible|3.4\nplugin|content/visible|3.4\ntemplate|admin|3.4\ntemplate|visible|3.4' joomla-fixed-locations-and-parent-patterns
+  INV_CMS=drupal
+  for directory in modules/one modules/contrib/two modules/contrib/three/sub modules/a/b/c/deep \
+    modules/.hidden modules/contrib/.hidden modules/tests/fake modules/node_modules/fake \
+    core/modules/hidden themes/pretty profiles/demo sites/all/modules/siteonly sites/all/themes/old; do
+    mkdir -p "$INV_ROOT/$directory"
+    printf 'name: Visible\nversion: 4.5\n' > "$INV_ROOT/$directory/entry.info.yml"
+  done
+  printf 'name: Hidden\n' > "$INV_ROOT/modules/one/.hidden.info.yml"
+  reset_inventory; find_calls=0; inventory_extensions
+  assert_value "$find_calls" 4 drupal-one-find-per-location
+  assert_value "$(inventory_pairs)" $'module|entry|4.5\nmodule|entry|4.5\nmodule|entry|4.5\nmodule|entry|4.5\nprofile|entry|4.5\ntheme|entry|4.5\ntheme|entry|4.5' drupal-depths-exclusions-and-site-locations
+  # Multisite locations share one find invocation, even when they are empty.
+  for ((i=1; i<=12; i++)); do
+    mkdir -p "$INV_ROOT/sites/site$i/modules" "$INV_ROOT/sites/site$i/themes"
+  done
+  reset_inventory; find_calls=0; inventory_extensions
+  assert_value "$find_calls" 4 drupal-multisite-find-count-is-constant
+  assert_value "${#INV_KINDS[@]}" 7 multisite-does-not-change-records
+  printf 'name = Legacy\nversion = 7.x-1.2\n' > "$INV_ROOT/sites/all/modules/siteonly/legacy.info"
+  printf 'name = Excluded\n' > "$INV_ROOT/modules/one/top.info"
+  INV_DRUPAL7=1; reset_inventory; inventory_extensions
+  assert_value "$(inventory_pairs)" 'module|legacy|7.x-1.2' drupal7-only-site-local-info
+  printf 'PASS -- dot entries, safe START, symlink/FIFO/device rejection, huge fallback and CMS depths\n'
+)
+inventory_fs_test
 # Python 2.7 defaults to ASCII source; do not require CentOS CI to catch this.
 # Only inspect source text, never execute the end-to-end test on a workstation.
 if LC_ALL=C grep -D skip -q '[^[:print:][:space:]]' "$HERE/tools/test-inventory.sh"; then
