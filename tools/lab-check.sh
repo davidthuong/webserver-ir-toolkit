@@ -145,7 +145,7 @@ timeout "${IR_TEST_TIMEOUT:-900}" bash "$SCANNER" "${ARGS[@]}" > "/root/$TOK.std
 SRC=$?
 NSEC=$(grep -c '^## ' "$REPORT" 2>/dev/null); NSEC=${NSEC:-0}
 echo "scanner exit: $SRC   sections: $NSEC"
-if [ "$NSEC" -lt 20 ]; then
+if [ "$NSEC" -lt 21 ]; then
   echo "INCONCLUSIVE -- the scanner did not complete; see /root/$TOK.stdout"
   tail -n 5 "/root/$TOK.stdout" | sed 's/^/  /'
   exit 2

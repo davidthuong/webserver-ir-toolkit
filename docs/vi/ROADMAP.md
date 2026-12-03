@@ -12,10 +12,36 @@ viết theo tài liệu nhà cung cấp**. Cả hai đều được phát hành;
 
 ## Hiện trạng
 
-Scanner có 20 section và **chỉ đọc** theo thiết kế —
-[tools/verify-readonly.sh](../../tools/verify-readonly.sh) chứng minh điều đó bằng thực nghiệm
-thay vì khẳng định suông. [tools/test-signatures.sh](../../tools/test-signatures.sh) làm điều
-tương tự cho bộ pattern. Tài liệu duy trì song song tiếng Anh và tiếng Việt.
+Scanner hiện có 21 section (section 19 đứng trước SUMMARY cuối cùng, section 18)
+và **chỉ đọc** theo thiết kế. [tools/verify-readonly.sh](../../tools/verify-readonly.sh)
+kiểm thuộc tính đó; fixture Phase 3 nay đọc cả ba họ CMS.
+[tools/test-signatures.sh](../../tools/test-signatures.sh) kiểm bộ pattern.
+Tài liệu duy trì song song tiếng Anh và tiếng Việt. Các phép đo lịch sử bên dưới
+vẫn là lịch sử; kết quả đầu-cuối Phase 3 phải chờ lần chạy CI của phase này.
+
+### Đã triển khai: kiểm kê CMS và extension
+
+Section 19 mặc định bật: core/plugin WordPress (gồm một file và must-use)/theme;
+core Joomla 3+ và manifest component/module/plugin/template/package/library ở độ
+sâu nông; metadata core/module/theme/profile Drupal 8+ (gồm submodule), cộng core
+và `.info` theo site của Drupal 7. Phát hiện bằng root hiện có và glob thư mục con
+một cấp, không quét cây lần nữa. Giới hạn lượng đọc/giá trị; bỏ site ứng viên và
+đường dẫn metadata là symlink. Tối đa 400 site, 400 mục extension/dòng report mỗi
+site, có báo cắt bớt rõ ràng.
+
+Khai báo author core của Joomla không phải xác minh và vẫn hiện trong text/JSON.
+Không hỗ trợ Joomla <3; thư mục plugin WordPress không header vẫn thuộc section 16.
+Không truy vấn activation/database hay dữ liệu lỗ hổng, đúng chủ đích. Phạm vi và
+giới hạn cụ thể ở [JSON.md](JSON.md). `tools/test-inventory.sh` kiểm fixture vô hại,
+đối tượng filesystem gây treo, tập kiểm kê chính xác trong text/JSON và mức tăng
+hai ngân sách thời gian tuyệt đối: thời gian tối thiểu tăng không quá 250 ms so với
+Phase 2 trên cây fixture chức năng, và section 19 không quá 1,30 s trên cây lớn (600
+file PHP phụ trợ không header, 40 header plugin chính và 200 manifest Joomla). SPEC
+yêu cầu <5%; với cây quét chưa tới một giây thì đó chỉ là vài lần tạo process, nên
+người bảo trì chọn ngân sách tuyệt đối. Cả hai tỉ lệ vẫn được in ra. Bảy lần xen kẽ mỗi bản,
+giảm xuống năm nếu cặp chạy đầu dự báo bài test vượt tám phút; in riêng thời gian
+section 19. Đã nối vào cả sáu môi trường Linux CI. Chưa chạy CI thì chưa khẳng định
+đạt tiêu chí này.
 
 ### Khả năng phát hiện, và cách đo
 
@@ -29,7 +55,7 @@ tương tự cho bộ pattern. Tài liệu duy trì song song tiếng Anh và ti
 | Ngưỡng phát hiện tổng quát | Phân biệt rõ | Đo thật: payload độc có chuỗi base64 **56.030** ký tự, icon nhúng hợp lệ **1.467** |
 | Toàn vẹn core Joomla (`--checksums`) | Báo đủ 5/5 file bị cài cắm, 0 báo sai trên ba bản phát hành nguyên vẹn | Lab: Joomla 3.10.12, 5.3.4 và 6.2.0 nguyên bản cho 0 sửa / 0 thêm; một site 6.2.0 có file PHP core bị sửa, JS core bị sửa, và PHP thả vào thư mục component của core, thư mục gốc và `libraries/vendor` bị báo đủ cả năm, trong khi `configuration.php`, `autoload_psr4.php` do Joomla tự sinh, một component và một plugin bên thứ ba, và cache trang không bị báo. Một phiên bản không tồn tại bị ghi là chưa kiểm |
 | Baseline drift (`tools/baseline.sh`) | báo đủ mọi loại thay đổi; không báo file rác trong cache hay file không đổi | `tools/test-baseline.sh`, chạy trong CI trên sáu môi trường Linux: PHP bị sửa, mới, bị xoá và đổi quyền, PHP nằm sâu hai cấp trong thư mục cache, `.htaccess`, một crontab, một unit được bật bằng symlink mới và một symlink bị đổi đích đều được báo ở nhóm ưu tiên; một ảnh mới ở nhóm thứ yếu; file không phải PHP thay đổi trong cache và file không đổi không bị báo. Trên một host Virtualmin thật, so sánh ngay sau khi lấy baseline cho kết quả sạch, và một file PHP thả vào được báo. Bài test bắt được một lỗi trước khi phát hành: quy tắc loại trừ khớp cả đường dẫn đầy đủ, nên webroot nằm dưới bất kỳ thư mục nào tên `tmp` mất hết file không phải PHP |
-| Đảm bảo chỉ đọc | PASS | Chạy trọn 20 section trên cây thử; sha256, quyền và danh sách file giống hệt trước/sau |
+| Đảm bảo chỉ đọc | PASS (lịch sử, tới Phase 2) | Chạy trọn 20 section trên cây thử; sha256, quyền và danh sách file giống hệt trước/sau. Phase 3 mở rộng phép kiểm này tới 21 section và metadata CMS; chưa khẳng định kết quả CI của phase này ở đây |
 
 Các dòng này **không** nói cùng một điều. Hai dòng bộ mẫu công khai là phép đo duy nhất trên một
 lượng lớn mã độc thật và code sạch thật, và đó là con số trung thực nhất: khoảng một phần ba
@@ -46,7 +72,9 @@ Cả hai bài tự kiểm chạy trong [CI](../../.github/workflows/tests.yml) �
 pull request: trên runner Ubuntu với quyền root, và trong container CentOS 7, AlmaLinux 8 và 9,
 Debian 12, Ubuntu 24.04. Đó là nơi lớp đầu-cuối của bài test signature — lớp chạy scanner rồi
 đọc ngược report — lần đầu chạy với chính `webshell-triage.sh` thay vì một scanner giả sinh ra
-report. Trên cả sáu môi trường, scanner chạy trọn 20 section và report gọi tên đủ mọi fixture.
+report. Tới Phase 2, cả sáu môi trường đã chạy trọn 20 section khi đó và report gọi
+tên đủ mọi fixture. Phase 3 thêm section 19; phép kiểm 21 section mới và tiêu chí
+kiểm kê/thời gian phải được đối chiếu trong CI của nhánh này.
 
 Điều một lần chạy xanh **không** chứng minh, nói rõ đúng tinh thần của tài liệu này: bất cứ thứ
 gì liên quan tới control panel. Không runner nào cài DirectAdmin, Plesk hay cPanel, nên CI chỉ
@@ -97,12 +125,9 @@ thức. Extension bên thứ ba thì chưa: không có nguồn tập trung cho c
 trong vụ sự cố, phần lớn backdoor và đường vào lại nằm ở đó. Bước tiếp theo là đối chiếu extension
 đã cài với gói phát hành của chính nó, khi tìm được gói đó.
 
-**Kiểm kê CMS và extension.** Xuất danh sách version trên mọi account của một host là việc máy
-móc, và là đầu vào cho mọi câu hỏi "cái này có dính lỗ hổng không". Bản thân dữ liệu lỗ hổng
-nằm ngoài phạm vi — xem mục không làm.
-
 **Xuất định dạng máy đọc được — đã triển khai, phủ finding một phần.** `--json FILE`
-xuất JSON Lines với run/summary, trạng thái đủ 20 section và finding cho section
+xuất JSON Lines với run/summary, trạng thái đủ 21 section, kiểm kê section 19 và
+finding cho section
 5, 6, 7, 8, 9, 12, 16, 17. Section 6 có ID signature được phát hành; kiểm tra tùy chọn
 có bản ghi khả năng chạy rõ ràng. Xem [JSON.md](JSON.md). Phủ finding cho
 1, 2, 2B, 3, 4, 5B, 10, 11, 13, 14, 15, 18 vẫn là việc tiếp theo. CI Phase 2 thêm

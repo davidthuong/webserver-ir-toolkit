@@ -321,7 +321,9 @@ json_close_section() {
     printf ',"title":' && json_str "$JSON_TITLE" || exit 1
     printf ',"status":' && json_str "$JSON_STATUS" || exit 1
     [ -z "$JSON_REASON" ] || { printf ',"reason":' && json_str "$JSON_REASON"; } || exit 1
-    printf ',"findings":%d,"truncated":%s}\n' "$count" "$truncated"
+    printf ',"findings":%d,"truncated":%s' "$count" "$truncated" || exit 1
+    [ "$JSON_ID" != 19 ] || printf ',"inventory":%d' "${INVENTORY_SITES:-0}" || exit 1
+    printf '}\n'
   ) || { json_error; return 1; }
   printf '%s\n' "$record" >> "$JSON_BUF" || { json_error; return 1; }
   index=$(
@@ -363,8 +365,8 @@ json_finish() {
   ) || { json_error; return 1; }
   summary=$(
     printf '{"type":"summary","ended":' && json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 1
-    printf ',"sections":{%s},"verdict_sections":[%s],"skipped_sections":[%s],"findings_total":%d}\n' \
-      "$sections" "$JSON_RAN" "$JSON_SKIPPED" "$JSON_TOTAL"
+    printf ',"sections":{%s},"verdict_sections":[%s],"skipped_sections":[%s],"findings_total":%d,"inventory_sites":%d}\n' \
+      "$sections" "$JSON_RAN" "$JSON_SKIPPED" "$JSON_TOTAL" "${INVENTORY_SITES:-0}"
   ) || { json_error; return 1; }
   # fd 9 remains empty until now. Every read/write is explicitly checked: no
   # successful summary may follow a failed buffer read, even with errexit off.
@@ -382,7 +384,7 @@ sec()  {
       8) JSON_CHECK=php-in-non-php ;; 12) JSON_CHECK=upload-dir-executable ;;
     esac
     case "$JSON_ID" in
-      6|7|8|9|10|11|12|16|17)
+      6|7|8|9|10|11|12|16|17|19)
         if [ "${#ROOTS[@]}" -eq 0 ]; then
           JSON_STATUS=skipped; JSON_REASON='no webroots'
           # Section 6 still scans temporary directories in the original scanner.
@@ -492,6 +494,496 @@ limit_candidates() {
   if [ -n "$JSON" ]; then json_cap_input; else head -n "$MAXHITS"; fi
 }
 # --- json helpers end ---
+
+# --- inventory helpers begin ---
+# Outputs use INV_* variables, not command substitution: zero processes per file.
+# Only this read boundary accepts paths; parsed metadata never becomes an operand.
+inventory_value() {
+  local LC_ALL=C value=${1%%$'\n'*}
+  value=${value//[[:cntrl:]]/}
+  value=${value#"${value%%[![:space:]\'\"]*}"}
+  value=${value%"${value##*[![:space:]\'\"]}"}
+  INV_VALUE=${value:0:100}
+}
+inventory_path() {
+  local LC_ALL=C path=$1 out='' c escaped i
+  # Paths are identifiers, not 100-byte metadata scalars. Keep the whole root,
+  # escaping controls/backslashes so distinct paths stay distinct in plain text.
+  if [[ "$path" != *[!\ -~]* ]]; then INV_PATH=${path//\\/\\\\}; return; fi
+  for ((i=0; i<${#path}; i++)); do
+    c=${path:i:1}
+    case "$c" in
+      \\) out+='\\' ;;
+      $'\n') out+='\n' ;; $'\r') out+='\r' ;; $'\t') out+='\t' ;;
+      [[:cntrl:]]) printf -v escaped '\\x%02x' "'$c"; out+=$escaped ;;
+      *) out+=$c ;;
+    esac
+  done
+  INV_PATH=$out
+}
+inventory_regular() {
+  local p=$1
+  [ -f "$p" ] && [ ! -L "$p" ] || return 1
+  # Also refuse symlinked intermediate directories within the candidate site.
+  p=${p%/*}
+  while [ "$p" != "$INV_ROOT" ] && [ -n "$p" ] && [ "$p" != / ]; do
+    [ ! -L "$p" ] || return 1
+    p=${p%/*}
+  done
+}
+inventory_load() {
+  local LC_ALL=C
+  INV_DATA=''
+  inventory_regular "$1" || return 1
+  # -d NUL preserves LF; -n is a byte bound under this function-local C locale.
+  # Keep -n, NOT -N: -N skips NULs without counting them, defeating a byte bound
+  # on hostile NUL-heavy files. Preselection avoids this read for headerless PHP.
+  IFS= read -r -d '' -n "${2:-8192}" INV_DATA < "$1" 2>/dev/null || :
+}
+inventory_header() {
+  local LC_ALL=C
+  local data=${1:0:8192} wanted=$2 line key value
+  local block=0 group=0 selected=-1 previous_line=0 closed pv=''
+  INV_NAME=''; INV_VERSION=''
+  [[ "${data,,}" = *"${wanted,,}:"* ]] || return 0
+  while [ -n "$data" ]; do
+    line=${data%%$'\n'*}
+    if [[ "$data" = *$'\n'* ]]; then data=${data#*$'\n'}; else data=''; fi
+    line=${line#"${line%%[![:space:]]*}"}
+    closed=0
+    if [ "$block" = 0 ]; then
+      line=${line#'<?php'}; line=${line#"${line%%[![:space:]]*}"}
+      case "$line" in
+        '/*'*) group=$((group+1)); pv=''; block=1; previous_line=0; line=${line#'/*'} ;;
+        '//'*|'#'*)
+          if [ "$previous_line" = 0 ]; then group=$((group+1)); pv=''; fi
+          previous_line=1; line=${line#'//'}; line=${line#'#'} ;;
+        *) previous_line=0; [ "$selected" -lt 0 ] || break; continue ;;
+      esac
+    fi
+    if [ "$block" = 1 ] && [[ "$line" = *'*/'* ]]; then
+      line=${line%%'*/'*}; closed=1
+    fi
+    line=${line#"${line%%[![:space:]/*#@]*}"}
+    if [[ "$line" = *:* ]]; then
+      key=${line%%:*}; value=${line#*:}
+      key=${key%"${key##*[![:space:]]}"}
+      case "${key,,}" in
+        "${wanted,,}")
+          if [ "$selected" -lt 0 ]; then
+            inventory_value "$value"; INV_NAME=$INV_VALUE
+            selected=$group; INV_VERSION=$pv
+          fi ;;
+        version)
+          if [ -z "$pv" ]; then inventory_value "$value"; pv=$INV_VALUE; fi
+          [ "$selected" != "$group" ] || INV_VERSION=$pv ;;
+      esac
+    fi
+    if [ "$closed" = 1 ]; then
+      block=0
+      [ "$selected" != "$group" ] || break
+    fi
+  done
+}
+inventory_xml_clean() {
+  local LC_ALL=C data=${1#$'\357\273\277'} out='' part
+  # XML permits an initial UTF-8 BOM. Ignore comments everywhere, but preserve
+  # literal comment-looking text within CDATA. Work only on the bounded buffer.
+  while [[ "$data" = *'<!--'* ]]; do
+    part=${data%%'<'*}; out+=$part; data=${data#*'<'}
+    case "$data" in
+      '!--'*)
+        [[ "$data" = *'-->'* ]] || { data=''; break; }
+        data=${data#*'-->'} ;;
+      '![CDATA['*)
+        [[ "$data" = *']]>'* ]] || { out+='<'; break; }
+        part=${data%%']]>'*}; out+="<$part]]>"; data=${data#*']]>'} ;;
+      *) out+='<' ;;
+    esac
+  done
+  INV_XML_DATA=$out$data
+}
+inventory_xml_field() {
+  local LC_ALL=C data=$1 tag=$2 value='' part token inside=0
+  INV_VALUE=''
+  [[ "$data" = *"<$tag>"* ]] || return 0
+  # Delimiters count only OUTSIDE CDATA. Preserve literal tags/comment-looking
+  # text inside a real field, rather than letting it invent a different field.
+  while [[ "$data" = *'<'* ]]; do
+    part=${data%%'<'*}; data=${data#*'<'}
+    [ "$inside" = 0 ] || value+=$part
+    if [[ "$data" = '![CDATA['* ]]; then
+      data=${data#'![CDATA['}
+      [[ "$data" = *']]>'* ]] || return 0
+      [ "$inside" = 0 ] || value+=${data%%']]>'*}
+      data=${data#*']]>'}; continue
+    fi
+    [[ "$data" = *'>'* ]] || return 0
+    token=${data%%'>'*}; data=${data#*'>'}
+    if [ "$inside" = 0 ]; then
+      [ "$token" != "$tag" ] || inside=1
+    elif [ "$token" = "/$tag" ]; then
+      value=${value#"${value%%[![:space:]]*}"}
+      inventory_value "$value"; return 0
+    else value+="<$token>"; fi
+  done
+}
+inventory_xml() {
+  local LC_ALL=C data=$1 prefix
+  local tag='' value='' part token seen='|' fields=0
+  INV_XML_OK=0; INV_XML_COMPLETE=0; INV_NAME=''; INV_VERSION=''; INV_CORE=false
+  [[ "$data" = *'<extension'* || "$data" = *'<install'* ]] || return 0
+  data=${data#$'\357\273\277'}
+  if [[ "$data" = *'<!--'* ]]; then inventory_xml_clean "$data"; data=$INV_XML_DATA; fi
+  # Ignore declarations and complete comments before the actual root element.
+  # No entity expansion, external DTD, PHP, XML or YAML interpreter is invoked.
+  prefix=$data
+  while :; do
+    prefix=${prefix#"${prefix%%[![:space:]]*}"}
+    case "$prefix" in
+      '<?'*'?>'*) prefix=${prefix#*'?>'} ;;
+      '<!--'*'-->'*) prefix=${prefix#*'-->'} ;;
+      *) break ;;
+    esac
+  done
+  case "$prefix" in
+    '<extension>'*|'<extension'[[:space:]]*|'<install>'*|'<install'[[:space:]]*) ;;
+    *) return 0 ;;
+  esac
+  INV_XML_OK=1
+  # Read the three first-occurrence scalars in ONE token pass, stopping before
+  # the file list when all are complete. CDATA never invents a different field.
+  data=$prefix
+  while [[ "$data" = *'<'* ]]; do
+    part=${data%%'<'*}; data=${data#*'<'}
+    [ -z "$tag" ] || value+=$part
+    if [[ "$data" = '![CDATA['* ]]; then
+      data=${data#'![CDATA['}
+      [[ "$data" = *']]>'* ]] || return 0
+      [ -z "$tag" ] || value+=${data%%']]>'*}
+      data=${data#*']]>'}; continue
+    fi
+    [[ "$data" = *'>'* ]] || return 0
+    token=${data%%'>'*}; data=${data#*'>'}
+    if [ -z "$tag" ]; then
+      case "$token" in name|version|author) ;; *) continue ;; esac
+      case "$seen" in *"|$token|"*) continue ;; esac
+      tag=$token; value=''
+    elif [ "$token" = "/$tag" ]; then
+      inventory_value "$value"
+      case "$tag" in
+        name) INV_NAME=$INV_VALUE ;;
+        version) INV_VERSION=$INV_VALUE ;;
+        author) [ "$INV_VALUE" != 'Joomla! Project' ] || INV_CORE=true ;;
+      esac
+      seen+="$tag|"; tag=''; fields=$((fields+1))
+      if [ "$fields" = 3 ]; then INV_XML_COMPLETE=1; break; fi
+    else value+="<$token>"; fi
+  done
+}
+# Joomla's three metadata fields normally precede its large file list. Try the
+# first 512 bytes, parsing comments/CDATA correctly before deciding to stop. If
+# any field is absent/incomplete, retain the original total 64 KiB read limit.
+# This avoids both byte-at-a-time I/O and rescanning the file list for core
+# manifests, without trusting a raw closing tag hidden in a comment or CDATA.
+inventory_manifest() {
+  local LC_ALL=C rest
+  INV_DATA=''
+  inventory_regular "$1" || return 1
+  {
+    IFS= read -r -d '' -n 512 INV_DATA || :
+    inventory_xml "$INV_DATA"
+    if [ "$INV_XML_COMPLETE" = 0 ] && [ "${#INV_DATA}" = 512 ]; then
+      IFS= read -r -d '' -n 65024 rest || :
+      INV_DATA+=$rest
+      inventory_xml "$INV_DATA"
+    fi
+  } < "$1" 2>/dev/null
+}
+inventory_core() {
+  local LC_ALL=C data=$2 re
+  INV_VERSION=''; INV_MATCH=0
+  case "$1" in
+    wordpress) re='\$wp_version[[:space:]]*=[[:space:]]*["'\'']([^"'\'']*)["'\'']' ;;
+    drupal) re='const[[:space:]]+VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']*)["'\'']' ;;
+    drupal7) re='define[[:space:]]*\([[:space:]]*["'\'']VERSION["'\''][[:space:]]*,[[:space:]]*["'\'']([^"'\'']*)["'\'']' ;;
+    joomla)
+      inventory_xml_clean "$data"; inventory_xml_field "$INV_XML_DATA" version
+      INV_VERSION=$INV_VALUE; return ;;
+    *) return ;;
+  esac
+  if [[ "$data" =~ $re ]]; then
+    INV_MATCH=1; inventory_value "${BASH_REMATCH[1]}"; INV_VERSION=$INV_VALUE
+  fi
+}
+inventory_info() {
+  local data=$1 fallback=$2 format=$3 line key value seen='|'
+  INV_NAME=''; INV_VERSION=''; INV_KIND=$fallback
+  while [ -n "$data" ]; do
+    line=${data%%$'\n'*}
+    if [[ "$data" = *$'\n'* ]]; then data=${data#*$'\n'}; else data=''; fi
+    if [ "$format" = yml ]; then
+      # Top-level scalar fields only; nested dependency versions are not ours.
+      [[ "$line" = [a-z]*:* ]] || continue
+      key=${line%%:*}; value=${line#*:}
+    else
+      [[ "$line" = *'='* ]] || continue
+      key=${line%%=*}; value=${line#*=}
+      key=${key#"${key%%[![:space:]]*}"}; key=${key%"${key##*[![:space:]]}"}
+    fi
+    case "$key" in name|version|type) ;; *) continue ;; esac
+    case "$seen" in *"|$key|"*) continue ;; esac
+    seen="$seen$key|"
+    inventory_value "$value"
+    case "$INV_VALUE" in '|'*|'>'*) continue ;; esac
+    case "$key" in
+      name) INV_NAME=$INV_VALUE ;;
+      version) INV_VERSION=$INV_VALUE ;;
+      type) case "$INV_VALUE" in module|theme|profile) INV_KIND=$INV_VALUE ;; esac ;;
+    esac
+  done
+}
+# Bound both the number of records and the wrapped report lines before accepting
+# an extension. A claimed Joomla author never suppresses a slug/version from text.
+inventory_add() {
+  local LC_ALL=C kind=$1 slug item core_text=$INV_CORE_TEXT lines
+  inventory_value "$2"; slug=$INV_VALUE
+  [ -n "$slug" ] || return 0
+  if [ "$INV_CMS" = joomla ] && [ "$INV_CORE" = true ]; then
+    item="$slug ${INV_VERSION:-?}"
+    if [ -z "$core_text" ]; then core_text='core-claimed (author "Joomla! Project"): '
+    else core_text+=', '; fi
+    core_text+=$item
+  fi
+  lines=$((INV_THIRD_LINES + ( ${#core_text} + 195 ) / 196))
+  if [ "$INV_CMS" != joomla ] || [ "$INV_CORE" != true ]; then lines=$((lines+1)); fi
+  if [ "${#INV_KINDS[@]}" -ge "$MAXHITS" ] || [ "$lines" -gt "$MAXHITS" ]; then
+    INV_EXT_TRUNCATED=true; return 0
+  fi
+  INV_KINDS+=("$kind"); INV_SLUGS+=("$slug"); INV_NAMES+=("$INV_NAME")
+  INV_VERSIONS+=("$INV_VERSION"); INV_CORES+=("$INV_CORE")
+  if [ "$INV_CMS" = joomla ] && [ "$INV_CORE" = true ]; then INV_CORE_TEXT=$core_text
+  else INV_THIRD_LINES=$((INV_THIRD_LINES+1)); fi
+}
+# Coarse WP preselection: one xargs/grep batch for plugins and one for themes,
+# never one process per file. NUL-delimited paths stay opaque, including LF.
+# Only this fixed WORK file is written; site paths are read-only operands.
+inventory_candidates() {
+  local wanted=$1 file
+  local -a files=()
+  shift
+  for file; do
+    inventory_regular "$file" || continue
+    files+=("$file")
+  done
+  : > "$WORK/inventory.candidates"
+  [ "${#files[@]}" -gt 0 ] || return 0
+  if [ -z "$wanted" ]; then
+    # Must-use plugins are listed even without metadata, and are usually few.
+    printf '%s\0' "${files[@]+"${files[@]}"}" > "$WORK/inventory.candidates"
+  else
+    # A private matching control operand in every batch keeps no-match batches
+    # at exit 0. The consumer ignores this WORK-only control path. An error on
+    # one file (unreadable, vanished mid-scan) must not hide the matches grep
+    # did list for every other file, so the exit status is deliberately ignored.
+    printf '%s\n' "$wanted" > "$WORK/inventory.match"
+    printf '%s\0' "${files[@]+"${files[@]}"}" \
+      | xargs -0 -r grep -lZ -i -D skip -d skip -e "$wanted" -- "$WORK/inventory.match" \
+        > "$WORK/inventory.candidates" 2>/dev/null || :
+  fi
+}
+inventory_extensions() {
+  local file relative slug kind base=${INV_ROOT%/} directory fallback format suffix
+  case "$INV_CMS" in
+    wordpress)
+      for kind in plugin mu-plugin theme; do
+        case "$kind" in
+          plugin) inventory_candidates 'plugin name:' "$base"/wp-content/plugins/*/*.php \
+                    "$base"/wp-content/plugins/*.php ;;
+          mu-plugin) inventory_candidates '' "$base"/wp-content/mu-plugins/*.php ;;
+          theme) inventory_candidates 'theme name:' "$base"/wp-content/themes/*/style.css ;;
+        esac
+        while IFS= read -r -d '' file; do
+          [ "$file" != "$WORK/inventory.match" ] || continue
+          # Recheck filesystem objects at the bounded read boundary as well.
+          inventory_load "$file" || continue
+          relative=${file#"$base"/}; directory=${relative%/*}; slug=${directory##*/}
+          case "$kind" in
+            mu-plugin) slug=${file##*/}; slug=${slug%.php} ;;
+            plugin) if [ "$directory" = wp-content/plugins ]; then slug=${file##*/}; slug=${slug%.php}; fi ;;
+          esac
+          if [ "$kind" = theme ]; then inventory_header "$INV_DATA" 'Theme Name'
+          else inventory_header "$INV_DATA" 'Plugin Name'; fi
+          [ "$kind" = mu-plugin ] || [ -n "$INV_NAME" ] || continue
+          INV_CORE=false; inventory_add "$kind" "$slug"
+          [ "$INV_EXT_TRUNCATED" = false ] || break
+        done < "$WORK/inventory.candidates"
+        [ "$INV_EXT_TRUNCATED" = false ] || break
+      done ;;
+    joomla)
+      for file in "$base"/administrator/components/com_*/*.xml \
+                  "$base"/modules/mod_*/mod_*.xml "$base"/administrator/modules/mod_*/mod_*.xml \
+                  "$base"/plugins/*/*/*.xml "$base"/templates/*/templateDetails.xml \
+                  "$base"/administrator/templates/*/templateDetails.xml \
+                  "$base"/administrator/manifests/packages/*.xml \
+                  "$base"/administrator/manifests/libraries/*.xml; do
+        inventory_manifest "$file" || continue
+        [ "$INV_XML_OK" = 1 ] || continue
+        relative=${file#"$base"/}; directory=${relative%/*}; slug=${directory##*/}
+        case "$relative" in
+          administrator/components/*) kind=component ;;
+          modules/*|administrator/modules/*) kind=module ;;
+          plugins/*) kind=plugin; slug=${relative#plugins/}; slug=${slug%/*} ;;
+          templates/*|administrator/templates/*) kind=template ;;
+          administrator/manifests/packages/*) kind=package; slug=${file##*/}; slug=${slug%.xml} ;;
+          *) kind=library; slug=${file##*/}; slug=${slug%.xml} ;;
+        esac
+        inventory_add "$kind" "$slug"
+        [ "$INV_EXT_TRUNCATED" = false ] || break
+      done ;;
+    drupal)
+      format=yml; suffix=.info.yml
+      if [ "$INV_DRUPAL7" = 1 ]; then format=info; suffix=.info; fi
+      for directory in "$base"/modules "$base"/themes "$base"/profiles \
+                       "$base"/sites/*/modules "$base"/sites/*/themes; do
+        # Drupal 7 uses only site-local .info metadata, never modern top-level dirs.
+        if [ "$INV_DRUPAL7" = 1 ]; then
+          case "$directory" in "$base"/sites/*) ;; *) continue ;; esac
+        fi
+        fallback=module
+        case "$directory" in */themes) fallback=theme ;; */profiles) fallback=profile ;; esac
+        for file in "$directory"/*/*"$suffix" "$directory"/*/*/*"$suffix" \
+                    "$directory"/*/*/*/*"$suffix"; do
+          # The suffix is .info.yml for modern Drupal, .info for Drupal 7.
+          relative=${file#"$base"/}
+          case "/$relative" in */tests/*|*/node_modules/*) continue ;; esac
+          inventory_load "$file" || continue
+          inventory_info "$INV_DATA" "$fallback" "$format"
+          slug=${file##*/}; slug=${slug%.yml}; slug=${slug%.info}; INV_CORE=false
+          inventory_add "$INV_KIND" "$slug"
+          [ "$INV_EXT_TRUNCATED" = false ] || break
+        done
+        [ "$INV_EXT_TRUNCATED" = false ] || break
+      done ;;
+  esac
+}
+json_inventory_record() {
+  local i
+  printf '{"type":"inventory","cms":' && json_str "$INV_CMS" || return 1
+  [ -z "$1" ] || { printf ',"version":' && json_str "$1"; } || return 1
+  printf ',"root":' && json_str "$INV_ROOT" && printf ',"extensions":[' || return 1
+  for ((i=0; i<${#INV_KINDS[@]}; i++)); do
+    [ "$i" = 0 ] || printf ',' || return 1
+    printf '{"kind":' && json_str "${INV_KINDS[$i]}" || return 1
+    printf ',"slug":' && json_str "${INV_SLUGS[$i]}" || return 1
+    [ -z "${INV_NAMES[$i]}" ] || { printf ',"name":' && json_str "${INV_NAMES[$i]}"; } || return 1
+    [ -z "${INV_VERSIONS[$i]}" ] || { printf ',"version":' && json_str "${INV_VERSIONS[$i]}"; } || return 1
+    if [ "$INV_CMS" = joomla ]; then printf ',"core":%s' "${INV_CORES[$i]}" || return 1; fi
+    printf '}' || return 1
+  done
+  printf '],"extensions_truncated":%s}\n' "$INV_EXT_TRUNCATED"
+}
+inventory_site() {
+  local LC_ALL=C version=$1 description i np=0 nm=0 nt=0 nc=0
+  local INV_THIRD_LINES=0 INV_CORE_TEXT='' INV_EXT_TRUNCATED=false
+  local -a INV_KINDS=() INV_SLUGS=() INV_NAMES=() INV_VERSIONS=() INV_CORES=()
+  inventory_extensions
+  for ((i=0; i<${#INV_KINDS[@]}; i++)); do
+    case "${INV_KINDS[$i]}" in plugin) np=$((np+1)) ;; mu-plugin) nm=$((nm+1)) ;; theme) nt=$((nt+1)) ;; esac
+    [ "${INV_CORES[$i]}" != true ] || nc=$((nc+1))
+  done
+  case "$INV_CMS" in
+    wordpress) description="$np plugins, $nm mu-plugins, $nt themes" ;;
+    joomla) description="$((${#INV_KINDS[@]}-nc)) third-party, $nc core-claimed" ;;
+    *) description="${#INV_KINDS[@]} extensions" ;;
+  esac
+  inventory_path "$INV_ROOT"
+  log ">>> $INV_PATH   $INV_CMS ${version:-?}   ($description)"
+  {
+    for ((i=0; i<${#INV_KINDS[@]}; i++)); do
+      [ "$INV_CMS" != joomla ] || [ "${INV_CORES[$i]}" != true ] || continue
+      printf '    %-10s %-28s %s' "${INV_KINDS[$i]}" "${INV_SLUGS[$i]}" "${INV_VERSIONS[$i]:-?}"
+      [ -z "${INV_NAMES[$i]}" ] || printf '  (%s)' "${INV_NAMES[$i]}"
+      printf '\n'
+    done
+    # Hard-wrap even hostile 100-byte slugs/versions; never drop a core claim.
+    while [ -n "$INV_CORE_TEXT" ]; do
+      printf '    %s\n' "${INV_CORE_TEXT:0:196}"
+      INV_CORE_TEXT=${INV_CORE_TEXT:196}
+    done
+  } | cap
+  if [ "$INV_EXT_TRUNCATED" = true ]; then
+    log "    ... extension inventory truncated (limit $MAXHITS entries/report lines)"
+    INVENTORY_TRUNCATED=true
+  fi
+  if [ -n "$JSON" ]; then
+    json_inventory_record "$version" >> "$JSON_BUF" || { json_error; return 1; }
+  fi
+}
+inventory_run() {
+  local r rsite dir resolved seen cms version core_file INV_CMS INV_ROOT INV_DRUPAL7
+  local -a sites=()
+  INVENTORY_SITES=0; INVENTORY_WP=0; INVENTORY_JOOMLA=0; INVENTORY_DRUPAL=0
+  INVENTORY_TRUNCATED=false
+  if [ "${#ROOTS[@]}" = 0 ]; then log 'no webroots -- nothing to inventory'; return; fi
+  for r in "${ROOTS[@]}"; do
+    for dir in "$r" "$r"/*/; do
+      # Remove trailing slash before -L (a slash dereferences directory symlinks).
+      while [[ "$dir" = */ && "$dir" != / ]]; do dir=${dir%/}; done
+      [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+      INV_ROOT=$dir; INV_DRUPAL7=0; core_file=''; cms=''
+      if inventory_regular "${dir%/}/wp-includes/version.php"; then
+        cms=wordpress; core_file=wp-includes/version.php
+      elif inventory_regular "${dir%/}/administrator/manifests/files/joomla.xml"; then
+        cms=joomla; core_file=administrator/manifests/files/joomla.xml
+      elif inventory_regular "${dir%/}/core/lib/Drupal.php"; then
+        cms=drupal; core_file=core/lib/Drupal.php
+      elif inventory_load "${dir%/}/includes/bootstrap.inc"; then
+        inventory_core drupal7 "$INV_DATA"
+        if [ "$INV_MATCH" = 1 ]; then cms=drupal; core_file=includes/bootstrap.inc; INV_DRUPAL7=1; fi
+      fi
+      [ -n "$cms" ] || continue
+      # One builtin-only subshell per detected candidate, never per extension.
+      resolved=$(CDPATH='' cd -P -- "$dir" 2>/dev/null && printf '%s.' "$PWD") || continue
+      resolved=${resolved%.}; seen=0
+      for rsite in "${sites[@]+"${sites[@]}"}"; do [ "$rsite" != "$resolved" ] || seen=1; done
+      [ "$seen" = 0 ] || continue
+      if [ "$INVENTORY_SITES" -ge "$MAXHITS" ]; then
+        INVENTORY_TRUNCATED=true
+        log "... site inventory truncated (limit $MAXHITS sites)"
+        return 0
+      fi
+      sites+=("$resolved"); INV_ROOT=$resolved; INV_CMS=$cms
+      version=''
+      if inventory_load "${INV_ROOT%/}/$core_file" 65536; then
+        if [ "$INV_DRUPAL7" = 1 ]; then inventory_core drupal7 "$INV_DATA"
+        else inventory_core "$cms" "$INV_DATA"; fi
+        version=$INV_VERSION
+      fi
+      inventory_site "$version" || return 1
+      INVENTORY_SITES=$((INVENTORY_SITES+1))
+      case "$cms" in
+        wordpress) INVENTORY_WP=$((INVENTORY_WP+1)) ;;
+        joomla) INVENTORY_JOOMLA=$((INVENTORY_JOOMLA+1)) ;;
+        drupal) INVENTORY_DRUPAL=$((INVENTORY_DRUPAL+1)) ;;
+      esac
+    done
+  done
+  if [ "$INVENTORY_SITES" = 0 ]; then
+    log "no WordPress / Joomla / Drupal installation found in the ${#ROOTS[@]} webroot(s)"
+  fi
+}
+# Optional benchmark telemetry goes to stderr ONLY, never log/cap/report/JSON.
+# Off by default; both timestamps and their cost are included in timed scans.
+inventory_timed_run() {
+  local start end
+  if [ "${IR_TIME_SECTION19:-0}" != 1 ]; then inventory_run; return; fi
+  start=$(date +%s%N)
+  inventory_run || return 1
+  end=$(date +%s%N)
+  printf 'section19 wall ns: %s\n' "$((end-start))" >&2
+}
+# --- inventory helpers end ---
 have() { command -v "$1" >/dev/null 2>&1 ; }
 
 log "webshell-triage.sh  host=$HOST  date=$(date)  window=${DAYS}d"
@@ -1891,10 +2383,19 @@ if [ "${#ROOTS[@]}" -gt 0 ]; then
 fi
 
 # -----------------------------------------------------------------------------
+# Stable ID 19 intentionally runs before 18: SUMMARY must remain the last section.
+sec "19. CMS AND EXTENSION INVENTORY"
+inventory_timed_run || exit 1
+if [ -n "$JSON" ] && [ "$INVENTORY_TRUNCATED" = true ]; then
+  : > "$WORK/json.truncated.19" || { json_error; exit 1; }
+fi
+
+# -----------------------------------------------------------------------------
 sec "18. SUMMARY"
 log "panel:                      $PANEL"
 log "web server:                 $WEBSRV   (.htaccess honored: $HTACCESS)"
 log "webroots scanned:           ${#ROOTS[@]}"
+log "CMS sites inventoried:      $INVENTORY_SITES (wordpress $INVENTORY_WP, joomla $INVENTORY_JOOMLA, drupal $INVENTORY_DRUPAL)"
 log "signature-matched files:    $NC"
 log "candidate list file:        $CAND"
 log "full report:                $OUT"

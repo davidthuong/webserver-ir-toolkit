@@ -70,6 +70,18 @@ printf '<?php $x="%s"; ?>\n' "$(head -c 4200 /dev/urandom | base64 | tr -d '\n')
 printf '<?php // survives scanners that empty files instead of deleting them\n' > "$W/readonly.php"
 chmod 444 "$W/readonly.php"
 
+# Section 19 must read real metadata during BOTH snapshots' intervening scans.
+# No FIFO/device links here: the snapshot hasher deliberately reads every file.
+mkdir -p "$W/joomla/administrator/manifests/files" \
+  "$W/joomla/administrator/components/com_example" "$W/drupal/core/lib" \
+  "$W/drupal/modules/custom/example"
+printf '/* Theme Name: My theme\nVersion: 1.0\n*/\n' > "$W/wp-content/themes/mytheme/style.css"
+printf '<extension><version>4.4.2</version></extension>\n' > "$W/joomla/administrator/manifests/files/joomla.xml"
+printf '<extension><name>Example</name><version>1.0</version></extension>\n' \
+  > "$W/joomla/administrator/components/com_example/example.xml"
+printf '<?php\nconst VERSION = "10.2.3";\n' > "$W/drupal/core/lib/Drupal.php"
+printf 'name: Example\ntype: module\nversion: "1.0"\n' > "$W/drupal/modules/custom/example/example.info.yml"
+
 # --- snapshots ---------------------------------------------------------------
 # Hash errors are recorded, not discarded. A file something else has locked
 # produces the same missing line as a deleted one, and the two need opposite
@@ -123,6 +135,13 @@ if [ ! -s "$JSON_REPORT" ] \
   || ! tail -n 1 "$JSON_REPORT" | grep -qF '{"type":"summary",'; then
   VERIFY_FAIL=1; echo 'FAIL -- JSON missing, empty or incomplete'
 fi
+
+# Inventory is evidence of reads, not a finding or an extra allowed write.
+for cms in wordpress joomla drupal; do
+  if ! grep -qF '"type":"inventory","cms":"'"$cms"'"' "$JSON_REPORT"; then
+    VERIFY_FAIL=1; echo "FAIL -- section 19 did not inventory $cms during read-only proof"
+  fi
+done
 
 # Refusal is required BEFORE scanning or touching a colliding report path.
 printf 'must-not-change\n' > "$LAB/existing"

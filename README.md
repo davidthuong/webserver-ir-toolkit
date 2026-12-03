@@ -39,7 +39,7 @@ web server that never reads `.htaccess`. See [MITIGATION.md](docs/en/MITIGATION.
 
 | Document | Purpose |
 |---|---|
-| [webshell-triage.sh](webshell-triage.sh) | Read-only scanner, 20 sections |
+| [webshell-triage.sh](webshell-triage.sh) | Read-only scanner, 21 sections (19 runs before the final SUMMARY, 18) |
 | [tools/baseline.sh](tools/baseline.sh) | Clean-time baseline and daily drift report, for after remediation |
 | [PLAYBOOK.md](docs/en/PLAYBOOK.md) | 8-phase response procedure, in order |
 | [MITIGATION.md](docs/en/MITIGATION.md) | Blocking PHP execution — the correct recipe per web server |
@@ -169,6 +169,24 @@ With `--http`, the scanner also fetches each site twice — plainly, and as a mo
 arriving from Google — and diffs the script tags. That catches injection stored in the database
 or in web server config, which no file scan can see, and exposes cloaking that hides the payload
 from the site owner.
+
+**CMS and extension inventory — section 19 (before SUMMARY, section 18)**
+On by default: WordPress core, directory/single-file plugins, must-use plugins and
+themes; Joomla 3+ core and shallow extension manifests; Drupal 8+ core, modules,
+themes and profiles, plus Drupal 7 core/site-local `.info` files. It checks each
+discovered root and its immediate subdirectories, deduplicates physical paths,
+and reads bounded static metadata without PHP execution, extra recursive walks,
+network lookups or per-extension process spawns. Symlinked candidate sites and
+metadata paths are skipped. Missing versions show `?` in text and are omitted
+in JSON; values are stripped of controls and capped at 100 input bytes.
+
+Joomla's `core` flag is only an attacker-writable author claim, **not verification**;
+every accepted core-claimed slug/version stays visible in compact text. Headerless
+WordPress plugin directories remain section 16's job. Limits: 400 sites and 400
+extension entries/report lines per site, with explicit truncation. No activation
+state, Joomla <3 support or vulnerability data. See [JSON.md](docs/en/JSON.md) for
+exact paths, read bounds and field order. Inventory is not an infection finding
+and does not increase artifact/account counts.
 
 **Attribution**
 Access log correlation against shell mtimes, CMS component task endpoints and the status codes
