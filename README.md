@@ -57,6 +57,22 @@ git clone https://github.com/davidthuong/webserver-ir-toolkit.git
 sudo bash webserver-ir-toolkit/webshell-triage.sh --days 60
 ```
 
+**Verify before running on production.** The first release is `v0.2.0`; these
+URLs work only after the maintainer publishes it (they are not `main` snapshots).
+
+```bash
+curl -fsSLO https://github.com/davidthuong/webserver-ir-toolkit/releases/download/v0.2.0/webshell-triage.sh
+curl -fsSLO https://github.com/davidthuong/webserver-ir-toolkit/releases/download/v0.2.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+gh attestation verify webshell-triage.sh --repo davidthuong/webserver-ir-toolkit   # optional
+```
+
+The first two lines download the release script and its checksum list. The third
+checks that the file is not corrupted or swapped relative to that release's list;
+it does not authenticate the list itself. The optional fourth verifies provenance
+from this repository's release workflow at the tag; check the reported workflow
+and source ref. Neither proves the script has no bugs or that a host is clean.
+
 Options:
 
 ```
@@ -67,6 +83,7 @@ Options:
 --checksums     verify WordPress and Joomla core against the official release (slow, best check)
 --http          also fetch each site over the network (section 17, off by default)
 --no-nice       do not lower CPU/IO priority
+--version       print webshell-triage.sh 0.2.0 and exit without scanning
 ```
 
 Read section **2B** first — it tells you which web server is actually serving requests, which
@@ -281,6 +298,16 @@ Check `git status` before every commit.
 6. **PLAYBOOK** Phase 5–6 — clean, rotate every credential
 7. **HARDENING** — close the surface
 8. **PLAYBOOK** Phase 8 — monitor 2–4 weeks; re-scan at 48 hours and at one week
+
+---
+
+## Contributing
+
+Same-repo non-draft PRs get AI review comments automatically; fork PRs only after
+a maintainer adds `ai-review`. Bots never push or approve; missing optional
+`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` secrets skip that model. Setup and safety:
+[CONTRIBUTING.md](CONTRIBUTING.md). Reproducible offline corpus measurement:
+[MEASUREMENT.md](docs/en/MEASUREMENT.md).
 
 ---
 

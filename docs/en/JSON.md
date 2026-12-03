@@ -42,7 +42,7 @@ The following order is the producer's fixed order (consumers should use JSON key
 
 ### `run` — first record
 
-Order: `type`, `schema`, `tool`, `host`, `started`, `root`, `panels`, `webserver`,
+Order: `type`, `schema`, `tool`, `version`, `host`, `started`, `root`, `panels`, `webserver`,
 `roots`, `options`.
 
 | Field | Meaning |
@@ -50,6 +50,7 @@ Order: `type`, `schema`, `tool`, `host`, `started`, `root`, `panels`, `webserver
 | `type` | `run` |
 | `schema` | Integer `1` |
 | `tool` | `webshell-triage.sh` |
+| `version` | Tool `IR_VERSION`, currently `0.2.0`; additive in schema 1 |
 | `host` | The report's hostname |
 | `started` | UTC ISO-8601 timestamp ending in `Z`, captured before scanning |
 | `root` | Boolean: whether the run had UID 0; false means checks may be incomplete |
@@ -59,7 +60,8 @@ Order: `type`, `schema`, `tool`, `host`, `started`, `root`, `panels`, `webserver
 | `options` | In order: `days` (integer), `http`, `checksums`, `no_nice`, `explicit_roots` (booleans). `no_nice` describes the CLI flag, not inherited process priority |
 
 Detection fields describe the completed run even though `run` is serialized first.
-`version` is intentionally absent until Phase 4 introduces `IR_VERSION`.
+Phase 4 adds `version` immediately after `tool`, without changing `schema:1`.
+The text header also appends `  version=0.2.0`; `--version` prints it without scanning.
 
 ### `finding` — report evidence, not a malware verdict
 
@@ -280,13 +282,12 @@ bash tools/test-signatures.sh -v
 bash tools/verify-readonly.sh
 ```
 
-CI compares Phase 2 commit `b4ae960` with this scanner without JSON in each clean
-distro container, before fixture tests. From the **NEW output only**, it removes
-exactly the blank line/separator preceding `## 19.` through (but not including)
-the blank line/separator preceding `## 18.`, and exactly one
-`CMS sites inventoried:` summary line. Missing/duplicate boundaries or a different
-section within that span **fail**, never silently pass. Every Phase 2 section,
-especially SUMMARY, remains. Workstation-safe helper tests exercise malformed spans.
+CI compares Phase 3 commit `a9620cc` with this scanner without JSON in each clean
+distro container, before fixture tests. From the **NEW header only**, it removes
+exactly the appended `  version=X.Y.Z` token. Both streams must contain exactly
+one correctly shaped header; missing, duplicate or malformed headers **fail**.
+Section 19 and its CMS summary line are now compared in full, with no exclusion.
+Workstation-safe helper tests cover malformed headers and inventory preservation.
 
 The existing masks remain: process/socket rows in sections 3/4, header date,
 uptime/load, random WORK names, and the timestamp in the exact printed
@@ -295,8 +296,10 @@ command under NEXT STEPS. The timestamp mask does not alter excerpt evidence.
 Exact rerun commands from a checkout with that commit available (no extra network):
 
 ```bash
+git show a9620cc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase3-scanner.sh'
+docker exec lab bash /src/tools/test-text-parity.sh /opt/phase3-scanner.sh
+# Inventory timings deliberately keep their older Phase 2 comparison:
 git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
-docker exec lab bash /src/tools/test-text-parity.sh /opt/phase2-scanner.sh
 docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
 ```
 

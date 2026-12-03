@@ -22,6 +22,7 @@
 #                   default when no --root is given: the newest /root/triage-*.txt
 #    --state DIR    where the baseline lives (default /root/ir-baseline)
 #    --quiet        compare: print nothing when nothing changed (for cron)
+#    --version      print version and exit (no take/compare command needed)
 #
 #  compare exit codes:  0 no change   1 changes found   2 could not compare
 #
@@ -34,7 +35,15 @@
 #  SSH authorized_keys. Override the list with IR_BASELINE_EXTRA (space-separated).
 # =============================================================================
 
+IR_VERSION="0.2.0"
+
 set -u
+
+# Do not create state or temp files for informational queries.
+case "${1:-}" in
+  --version) printf 'baseline.sh %s\n' "$IR_VERSION"; exit 0 ;;
+  -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+esac
 
 # Same production courtesy as the scanner: hashing every webroot is I/O heavy.
 if [ "${IR_NICED:-0}" != "1" ] && [ -f "$0" ] \
@@ -50,6 +59,7 @@ while [ $# -gt 0 ]; do
     --report) REPORT="${2:-}"; shift 2 ;;
     --state)  STATE="${2:-}"; shift 2 ;;
     --quiet)  QUIET=1; shift ;;
+    --version) printf 'baseline.sh %s\n' "$IR_VERSION"; exit 0 ;;
     -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1"; exit 2 ;;
   esac
@@ -124,9 +134,9 @@ if [ "$CMD" = "take" ]; then
   printf '%s\n' "${ROOTS[@]}" > "$STATE/roots"
   snapshot "$STATE/files.tsv" < "$STATE/targets"
   { echo "host=$(hostname 2>/dev/null)"; echo "taken=$(date '+%F %T %z')"
-    echo "files=$(wc -l < "$STATE/files.tsv")"; } > "$STATE/meta"
+    echo "files=$(wc -l < "$STATE/files.tsv")"; echo "version=$IR_VERSION"; } > "$STATE/meta"
   chmod 600 "$STATE"/*
-  echo "baseline: $(wc -l < "$STATE/files.tsv") files under ${#ROOTS[@]} webroot(s) and the persistence points"
+  echo "baseline: $(wc -l < "$STATE/files.tsv") files under ${#ROOTS[@]} webroot(s) and the persistence points  version=$IR_VERSION"
   echo "state:    $STATE"
   echo "sha256:   $(sha256sum "$STATE/files.tsv" | cut -c1-64)"
   echo "Record that hash somewhere off this host. Anyone who can rewrite $STATE can"
@@ -163,11 +173,11 @@ awk -F'\t' -v php='\\.(php[0-9]?|phtml|phar|inc|suspected)$' '
   }' "$STATE/roots" "$STATE/files.tsv" "$TMPD/now.tsv" > "$TMPD/report"
 RC=$?
 if [ "$RC" = "0" ]; then
-  [ "$QUIET" = "1" ] || echo "no change since the baseline of $(sed -n 's/^taken=//p' "$STATE/meta")"
+  [ "$QUIET" = "1" ] || echo "no change since the baseline of $(sed -n 's/^taken=//p' "$STATE/meta")  version=$IR_VERSION"
   exit 0
 fi
 [ "$RC" = "1" ] || { echo "comparison failed"; exit 2; }
-echo "CHANGES on $(hostname 2>/dev/null) since the baseline of $(sed -n 's/^taken=//p' "$STATE/meta")"
+echo "CHANGES on $(hostname 2>/dev/null) since the baseline of $(sed -n 's/^taken=//p' "$STATE/meta")  version=$IR_VERSION"
 echo "baseline sha256: $(sha256sum "$STATE/files.tsv" | cut -c1-64)"
 cat "$TMPD/report"
 exit 1

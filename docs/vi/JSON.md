@@ -42,7 +42,7 @@ không dùng `null`. Thứ tự dưới đây cố định ở phía phát sinh;
 
 ### `run` — bản ghi đầu tiên
 
-Thứ tự: `type`, `schema`, `tool`, `host`, `started`, `root`, `panels`, `webserver`,
+Thứ tự: `type`, `schema`, `tool`, `version`, `host`, `started`, `root`, `panels`, `webserver`,
 `roots`, `options`.
 
 | Trường | Ý nghĩa |
@@ -50,6 +50,7 @@ Thứ tự: `type`, `schema`, `tool`, `host`, `started`, `root`, `panels`, `webs
 | `type` | `run` |
 | `schema` | Số nguyên `1` |
 | `tool` | `webshell-triage.sh` |
+| `version` | `IR_VERSION` của công cụ, hiện là `0.2.0`; bổ sung trong schema 1 |
 | `host` | Hostname dùng trong report |
 | `started` | Mốc UTC ISO-8601 kết thúc bằng `Z`, lấy trước khi quét |
 | `root` | Boolean: có UID 0 hay không; false nghĩa là kiểm tra có thể thiếu |
@@ -59,7 +60,8 @@ Thứ tự: `type`, `schema`, `tool`, `host`, `started`, `root`, `panels`, `webs
 | `options` | Theo thứ tự: `days` (số nguyên), `http`, `checksums`, `no_nice`, `explicit_roots` (boolean). `no_nice` mô tả cờ CLI, không phải độ ưu tiên process được kế thừa |
 
 Các trường nhận diện mô tả lần chạy đã hoàn thành dù `run` được ghi đầu tiên.
-Chủ ý chưa có `version` cho tới Phase 4 khi thêm `IR_VERSION`.
+Phase 4 thêm `version` ngay sau `tool`, giữ nguyên `schema:1`.
+Header text cũng thêm `  version=0.2.0` ở cuối; `--version` in phiên bản mà không quét.
 
 ### `finding` — bằng chứng trong report, không phải kết luận mã độc
 
@@ -280,13 +282,12 @@ bash tools/test-signatures.sh -v
 bash tools/verify-readonly.sh
 ```
 
-CI so commit Phase 2 `b4ae960` với scanner này không bật JSON trong từng distro
-container sạch, trước test tạo fixture. Chỉ bỏ khỏi **đầu ra MỚI** đúng đoạn từ
-dòng trống/dấu phân cách trước `## 19.` tới sát dòng trống/dấu phân cách trước
-`## 18.`, cùng đúng một dòng summary `CMS sites inventoried:`. Thiếu/trùng ranh
-giới hoặc có section khác nằm trong đoạn đó phải **FAIL**, không được lặng lẽ
-PASS. Giữ mọi section Phase 2, đặc biệt SUMMARY. Test helper an toàn cho máy trạm
-kiểm cả các đoạn ranh giới sai.
+CI so commit Phase 3 `a9620cc` với scanner này không bật JSON trong từng distro
+container sạch, trước test tạo fixture. Chỉ bỏ đúng token `  version=X.Y.Z` thêm
+ở cuối **header MỚI**. Cả hai luồng phải có đúng một header đúng dạng; thiếu,
+trùng hoặc sai dạng đều **FAIL**. So sánh toàn bộ section 19 và dòng tổng kết CMS,
+không còn loại trừ. Test helper an toàn cho máy trạm kiểm header sai dạng và việc
+giữ nguyên nội dung kiểm kê.
 
 Giữ các phần che cũ: hàng process/socket của section 3/4, ngày header, uptime/load,
 tên WORK ngẫu nhiên và timestamp trong đúng lệnh lưu bằng chứng dưới NEXT STEPS:
@@ -295,8 +296,10 @@ timestamp không sửa bằng chứng excerpt. Lệnh chạy lại chính xác t
 commit đó, không cần thêm mạng:
 
 ```bash
+git show a9620cc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase3-scanner.sh'
+docker exec lab bash /src/tools/test-text-parity.sh /opt/phase3-scanner.sh
+# Inventory timings deliberately keep their older Phase 2 comparison:
 git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
-docker exec lab bash /src/tools/test-text-parity.sh /opt/phase2-scanner.sh
 docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
 ```
 

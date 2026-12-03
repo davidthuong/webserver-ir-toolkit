@@ -17,14 +17,16 @@ name: tests
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -79,6 +81,17 @@ jobs:
         run: >
           bash .github/scripts/run-and-annotate.sh "signature build / runner"
           bash tools/build-signatures.sh --check
+
+      - name: deployed versions agree (read as text)
+        run: bash tools/check-version.sh
+
+      - name: AI comment output filter (no API calls)
+        run: node tools/test-ai-review.cjs
+
+      - name: corpus measurement (synthetic signature controls only)
+        run: >
+          bash .github/scripts/run-and-annotate.sh "measurement / runner"
+          sudo -E bash tools/test-measure-corpus.sh
 
       - name: JSON pure helpers (no scanner execution)
         run: >
@@ -158,11 +171,16 @@ jobs:
           bash .github/scripts/run-and-annotate.sh "signature build / $IMAGE"
           docker exec lab bash /src/tools/build-signatures.sh --check
 
-      - name: no-JSON text parity against Phase 2 (clean container)
+      - name: no-JSON text parity against Phase 3 (clean container)
         run: |
-          git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
+          git show a9620cc:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase3-scanner.sh'
           bash .github/scripts/run-and-annotate.sh "text parity / $IMAGE" \
-            docker exec lab bash /src/tools/test-text-parity.sh /opt/phase2-scanner.sh
+            docker exec lab bash /src/tools/test-text-parity.sh /opt/phase3-scanner.sh
+
+      - name: corpus measurement (synthetic signature controls only)
+        run: >
+          bash .github/scripts/run-and-annotate.sh "measurement / $IMAGE"
+          docker exec lab bash /src/tools/test-measure-corpus.sh
 
       - name: JSON pure helpers (including bash 4.2)
         run: >
@@ -170,9 +188,10 @@ jobs:
           docker exec lab bash /src/tools/test-json.sh
 
       - name: CMS inventory and minimum-runtime budget against Phase 2
-        run: >
-          bash .github/scripts/run-and-annotate.sh "inventory / $IMAGE"
-          docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
+        run: |
+          git show b4ae960:webshell-triage.sh | docker exec -i lab bash -c 'cat > /opt/phase2-scanner.sh'
+          bash .github/scripts/run-and-annotate.sh "inventory / $IMAGE" \
+            docker exec lab bash /src/tools/test-inventory.sh /opt/phase2-scanner.sh
 
       - name: read-only guarantee
         run: >
