@@ -263,10 +263,13 @@ và một attacker khéo đã dọn dấu vết sẽ không hiện ra ở đây.
 UID 0 lạ, hoặc `rpm -Va` báo binary hệ thống bị đổi → phải dựng lại trên hạ tầng mới. Xem
 PLAYBOOK Phase 0.
 
-**Đã kiểm chứng trên** CentOS 7 / dòng RHEL với DirectAdmin và Plesk, Apache và OpenLiteSpeed.
-Phần đường dẫn cho cPanel, nginx, LiteSpeed Enterprise, CyberPanel và Debian/Ubuntu được viết
-theo tài liệu nhà cung cấp, **chưa kiểm chứng thực tế** — rất mong được đóng góp sửa, xem
-[CONTRIBUTING.md](../../CONTRIBUTING.md).
+**Mức kiểm chứng không đồng đều.** CentOS 7, DirectAdmin và OpenLiteSpeed có bằng
+chứng thực tế trong lịch sử. Apache, Plesk, cPanel, CyberPanel và Virtualmin có bằng
+chứng lab theo phiên bản, không phải kiểm chứng trên host bị chiếm. nginx độc lập và
+LiteSpeed Enterprise vẫn theo tài liệu; Debian/Ubuntu có CI và bằng chứng trên host
+không bị chiếm, chưa xác minh đường dẫn package/log khi xử lý sự cố. Phiên bản, kiểm
+tra và giới hạn cụ thể nằm trong [ROADMAP.md](ROADMAP.md#phạm-vi-nền-tảng).
+Rất mong được đóng góp sửa theo [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ---
 
@@ -294,6 +297,54 @@ Liếc `git status` trước mỗi lần commit.
 ---
 
 ## Đóng góp
+
+### Đóng góp đầu tiên trong 15 phút
+
+Chọn một việc nhỏ; không cần dữ liệu sự cố hay mã độc. Xem
+[issue cho người mới](https://github.com/davidthuong/webserver-ir-toolkit/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
+hoặc [sửa thông tin thực tế](https://github.com/davidthuong/webserver-ir-toolkit/issues?q=is%3Aopen+label%3Afield-correction).
+Các issue nháp chờ người bảo trì đăng nằm ở [docs/seed-issues.md](../seed-issues.md).
+
+**A. Xác minh một đường dẫn trên stack bạn vận hành.** Chọn issue `field-correction`
+và đọc section scanner được nêu. Trên host bạn quản trị, chỉ thu metadata filesystem
+và phiên bản hệ điều hành/panel/web server; issue có các đường dẫn riêng cho stack.
+Ví dụ:
+
+```bash
+grep '^PRETTY_NAME=' /etc/os-release
+ls -ld /etc/nginx /usr/local/lsws /usr/local/hestia /var/log/nginx /var/log/apache2
+# Thay các đường dẫn mẫu bằng đường dẫn config, root và log thật trên máy của bạn:
+stat -c '%F %a %s %n' /path/to/config /path/to/document-root /path/to/access.log
+```
+
+Đường dẫn không tồn tại hay lỗi quyền truy cập cũng là bằng chứng hữu ích. Không
+cài package, khởi động lại dịch vụ, chạy scanner hay cắm fixture lab chỉ để báo
+một đường dẫn. Trên host nghi bị chiếm, dùng công cụ đáng tin theo quy trình xử lý
+sự cố. Ẩn hostname, IP, tên user/domain và phần đường dẫn có thể định danh khỏi
+đầu ra; không đăng nội dung config, dữ liệu site, dòng log, lệnh cron hay key.
+Dùng [form sửa thông tin thực tế](https://github.com/davidthuong/webserver-ir-toolkit/issues/new?template=field-correction.yml),
+ghi phiên bản, đường dẫn scanner giả định so với thực tế, đầu ra `ls -ld`/`stat`
+đã ẩn danh và cách xác minh; dẫn lại issue khởi đầu. Không bắt buộc gửi PR code.
+
+**B. Thêm một mẫu sạch đối chứng, không đổi khả năng phát hiện.** Đọc
+[SIGNATURES.md](SIGNATURES.md), chọn một cấu trúc hợp lệ gần giống mẫu mà signature
+hiện có xét, rồi chỉ chép cấu trúc khối `--- clean:` trong
+`signatures/_template.sig` vào đúng file `signatures/NNN-*.sig`, trước `--- end`.
+Dùng tên fixture không trùng, giữ toàn bộ mẫu đối chứng cũ và ghi phần mềm, phiên
+bản chính xác cùng đường dẫn source tương đối trong comment khi biết. Không chép
+cả template đè lên signature đã đánh số, không thêm file fixture PHP vào checkout.
+Sau đó, từ thư mục gốc checkout:
+
+```bash
+bash tools/build-signatures.sh --check
+bash tools/test-signatures.sh --patterns-only -v
+```
+
+Mở PR nêu vì sao mẫu sạch này gần giống nhưng không nên bị báo, kèm đầu ra
+**số phát hiện/tổng số mẫu phát hiện** và **số mẫu sạch bị báo/tổng số mẫu sạch**.
+Mẫu sạch không được khớp bất kỳ pattern đang phát hành nào. Hai lệnh trên không
+chạy scanner; CI chạy các bài test Linux đầy đủ còn lại. Không chạy test fixture
+đầy đủ trên workstation có antivirus endpoint.
 
 PR không nháp cùng repo nhận xét AI tự động; PR từ fork chỉ được xét sau khi
 người bảo trì gắn `ai-review`. Bot không push hay approve; thiếu secret tùy chọn
