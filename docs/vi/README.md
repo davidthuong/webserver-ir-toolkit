@@ -55,6 +55,22 @@ git clone https://github.com/davidthuong/webserver-ir-toolkit.git
 sudo bash webserver-ir-toolkit/webshell-triage.sh --days 60
 ```
 
+**Xác minh trước khi chạy trên production.** Bản phát hành đầu tiên là `v0.2.0`;
+các URL này chỉ dùng được sau khi người bảo trì phát hành, không phải bản chụp `main`.
+
+```bash
+curl -fsSLO https://github.com/davidthuong/webserver-ir-toolkit/releases/download/v0.2.0/webshell-triage.sh
+curl -fsSLO https://github.com/davidthuong/webserver-ir-toolkit/releases/download/v0.2.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+gh attestation verify webshell-triage.sh --repo davidthuong/webserver-ir-toolkit   # optional
+```
+
+Hai dòng đầu tải script và danh sách checksum của bản phát hành. Dòng thứ ba kiểm
+file không bị hỏng hoặc thay thế so với danh sách của bản đó; nó không tự xác thực
+nguồn gốc danh sách. Dòng thứ tư, tùy chọn, xác minh provenance từ workflow phát
+hành của repo này tại tag; cần kiểm workflow và source ref được báo. Không bước nào
+chứng minh script hết lỗi hay host sạch.
+
 Tuỳ chọn:
 
 ```
@@ -65,6 +81,7 @@ Tuỳ chọn:
 --checksums     đối chiếu core WordPress và Joomla với bản phát hành chính thức (chậm, check mạnh nhất)
 --http          gọi thêm HTTP tới từng site (section 17, mặc định tắt)
 --no-nice       không hạ ưu tiên CPU/IO
+--version       in webshell-triage.sh 0.2.0 rồi thoát, không quét
 ```
 
 Đọc **section 2B** trước — nó cho biết web server nào đang thực sự phục vụ request, và điều đó
@@ -273,6 +290,16 @@ Liếc `git status` trước mỗi lần commit.
 6. **PLAYBOOK** Phase 5–6 — dọn, đổi toàn bộ credentials
 7. **HARDENING** — bịt bề mặt tấn công
 8. **PLAYBOOK** Phase 8 — theo dõi 2–4 tuần; quét lại sau 48h và sau 1 tuần
+
+---
+
+## Đóng góp
+
+PR không nháp cùng repo nhận xét AI tự động; PR từ fork chỉ được xét sau khi
+người bảo trì gắn `ai-review`. Bot không push hay approve; thiếu secret tùy chọn
+`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` thì bỏ qua model đó. Cách bật và giới hạn an
+toàn: [CONTRIBUTING.md](../../CONTRIBUTING.md). Đo lại bộ mẫu ngoại tuyến:
+[MEASUREMENT.md](MEASUREMENT.md).
 
 ---
 

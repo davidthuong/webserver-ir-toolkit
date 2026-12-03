@@ -137,6 +137,41 @@ about a path you have never seen is not.
 
 ---
 
+## AI-assisted review comments
+
+Same-repository non-draft PRs receive AI review automatically on open, new commits,
+reopen and ready-for-review. Fork PRs stay silent until a maintainer adds the
+`ai-review` label; after new commits, remove and re-add the label to request a new
+review. Both paths use only diff text and the trusted default branch, never a PR
+head checkout. The bots never push, approve or request changes. Human review and
+CI remain required; diff-only review cannot inspect unchanged context.
+
+A maintainer setting up their own fork adds `OPENAI_API_KEY` and/or
+`ANTHROPIC_API_KEY` as Actions secrets, then runs `bash scripts/labels.sh` when
+ready to create labels. Each missing secret produces a notice and a successful
+skip, with no comment for that model. Do not paste keys into issues or workflows.
+The model jobs have read-only GitHub permissions; a separate job with no API
+secrets filters credential-shaped output, renders plain text and posts comments.
+Withheld/invalid/oversized output is a notice, never a clean review verdict. Keep
+Actions debug/full model output off when handling untrusted diffs.
+
+**Tiếng Việt:** PR không nháp từ cùng repo được nhận xét AI tự động khi mở, thêm
+commit, mở lại hoặc chuyển sang ready-for-review. PR từ fork chỉ được xét khi
+người bảo trì gắn `ai-review`; sau commit mới, bỏ rồi gắn lại nhãn để yêu cầu lượt
+mới. Cả hai đường chỉ dùng diff dạng văn bản và nhánh mặc định đáng tin, không
+checkout PR head. Bot không push, không approve, không request changes; vẫn cần
+người duyệt và CI. Review chỉ có diff nên không xem được ngữ cảnh không đổi.
+
+Người bảo trì fork riêng thêm secret Actions `OPENAI_API_KEY` và/hoặc
+`ANTHROPIC_API_KEY`, rồi chạy `bash scripts/labels.sh` khi sẵn sàng tạo nhãn. Thiếu
+secret nào thì in thông báo và bỏ qua thành công, không đăng nhận xét của model
+đó. Không dán key vào issue hay workflow. Job model chỉ có quyền GitHub đọc; job
+riêng không có API secret lọc đầu ra giống thông tin xác thực, hiển thị văn bản
+thuần và đăng nhận xét. Đầu ra bị giữ lại/sai dạng/quá lớn không phải kết luận
+review sạch. Không bật debug Actions hay toàn bộ đầu ra model với diff không tin cậy.
+
+---
+
 ## Reporting security issues in the toolkit itself
 
 If you find something in this repository that could damage a server it runs on — a command

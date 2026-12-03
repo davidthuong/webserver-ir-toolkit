@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Phase 4: `IR_VERSION=0.2.0` and `--version` in the scanner and baseline tool;
+  appended report-header version and additive schema-1 JSON run `version`.
+  Baseline metadata remains informational and older states still compare clean.
+- SHA-pinned release workflow, reusable full Linux test matrix, text-only version/
+  tag/CHANGELOG gate, checksummed assets and SLSA build provenance via `actions/attest`.
+  Release preparation remains under [Unreleased] until the maintainer approves it.
+- Comment-only AI review: automatic same-repo non-draft PRs, maintainer-labelled
+  fork PRs, default-branch/diff-only inputs, read-only model jobs and a separate
+  no-API-secrets posting job with a conservative credential-shaped-output filter.
+- Offline `tools/measure-corpus.sh`, fail-closed JSON batch validation, synthetic
+  Linux CI measurement tests and bilingual MEASUREMENT docs with pinned sources
+  and explicit gaps in the historic clean-set version record.
+- Tiếng Việt (Phase 4): thêm `IR_VERSION=0.2.0`/`--version`, version cuối header và
+  trường JSON `version` bổ sung trong schema 1; baseline cũ vẫn so sánh được.
+  Thêm workflow phát hành ghim SHA, đủ test Linux, gate tag/CHANGELOG, checksum và
+  provenance; vẫn giữ [Unreleased] cho tới khi người bảo trì duyệt chuẩn bị release.
+  Review AI chỉ nhận xét, fork phải gắn nhãn; tách job model quyền đọc khỏi job đăng
+  không có API secret, lọc đầu ra giống key. Thêm công cụ đo ngoại tuyến, kiểm JSON
+  fail-closed, test tổng hợp và tài liệu đo EN/VI nêu rõ phần lịch sử thiếu phiên bản.
+
 - Default section 19 CMS/extension inventory before the final SUMMARY: WordPress
   plugins, must-use plugins and themes; Joomla 3+ manifests with visible core-author
   claims; Drupal 7/8+ module, theme and profile metadata. Bounded static reads only,
@@ -36,6 +56,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verbose results, and a build-drift gate in all six CI environments.
 
 ### Changed
+
+- Phase 4 no-JSON text-parity baseline is Phase 3 `a9620cc`: mask only the exact
+  new header version token in addition to existing volatile masks; compare all of
+  section 19 and its CMS summary. Inventory timings still use Phase 2 `b4ae960`.
+- Fix historical [0.1.0] links to the existing PR #4 merge commit `7b14b413`, not
+  the nonexistent `v0.1.0` tag; the entry remains historical, not a released tag.
+- Tiếng Việt (Phase 4): đổi mốc so text sang `a9620cc`, chỉ che token version mới
+  cùng phần biến động có sẵn; so đủ section 19/tổng kết CMS. Timing kiểm kê vẫn
+  dùng `b4ae960`. Link lịch sử [0.1.0] dùng commit merge #4 `7b14b413`, không dùng
+  tag `v0.1.0` chưa từng tồn tại; không biến mục lịch sử thành tag đã phát hành.
 
 - Load signature-test fixtures from `signatures/` instead of inline heredocs; keep the scanner
   byte-identical and single-file, the layer 2 checks unchanged, and the 22/22 detection and
@@ -96,5 +126,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whenever a webroot was beneath a directory named `tmp`. (#3)
 - Replace a real account name in a code-comment example with a placeholder. (#4)
 
-[Unreleased]: https://github.com/davidthuong/webserver-ir-toolkit/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/davidthuong/webserver-ir-toolkit/commits/v0.1.0
+[Unreleased]: https://github.com/davidthuong/webserver-ir-toolkit/compare/7b14b413ac8f8a3a63c4481fbcbffa39d7231235...HEAD
+[0.1.0]: https://github.com/davidthuong/webserver-ir-toolkit/commits/7b14b413ac8f8a3a63c4481fbcbffa39d7231235
