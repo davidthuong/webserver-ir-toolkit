@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no PHP execution, extra tree walk, runtime dependency or vulnerability lookups.
 - Schema-1 inventory records and site counts, bilingual coverage/limits documentation,
   workstation-safe parser/candidate performance tests, hostile-object end-to-end
-  fixtures and absolute runtime budgets on all six Linux CI environments (+150 ms
+  fixtures and absolute runtime budgets on all six Linux CI environments (+250 ms
   over Phase 2 on the fixture tree, section 19 at most 1.30 s on a scale tree): seven runs each (five if projected over eight minutes), with 600
   headerless PHP helpers, 40 plugin headers and 200 Joomla manifests. Optional
   section-19-only timing stays on stderr; batched WP preselection and a one-pass,

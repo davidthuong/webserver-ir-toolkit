@@ -35,7 +35,7 @@ Joomla <3 is not covered; headerless WordPress plugin directories remain section
 16's job. No activation/database queries or vulnerability data, by design. See
 [JSON.md](docs/en/JSON.md) for exact coverage and limits. `tools/test-inventory.sh`
 checks inert fixtures, hostile filesystem objects, exact text/JSON inventories and
-two absolute runtime budgets: at most +150 ms minimum wall time over Phase 2 on the
+two absolute runtime budgets: at most +250 ms minimum wall time over Phase 2 on the
 functional fixture tree, and at most 1.30 s for section 19 on a scale tree (600
 headerless PHP helpers plus 40 plugin headers and 200 Joomla manifests). SPEC asked
 for <5%; on a tree that scans in under a second that is a few process spawns, so the

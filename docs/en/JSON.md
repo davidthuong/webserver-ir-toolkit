@@ -308,7 +308,7 @@ appear in the new report. No-JSON wall time uses `date +%s%N`: seven alternating
 runs per scanner, all raw times, both minima and their ratio. If the first pair
 projects the whole test above eight minutes, it prints the reason and uses five
 runs each instead. Two absolute budgets gate it: on the functional fixture tree the
-minimum may grow by at most **150 ms** over Phase 2, and on the scale tree section 19
+minimum may grow by at most **250 ms** over Phase 2, and on the scale tree section 19
 may take at most **1.30 s**. Both ratios are printed for information.
 
 Each benchmark run sets `IR_TIME_SECTION19=1` for both scanner versions. Only the

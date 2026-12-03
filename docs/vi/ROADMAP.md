@@ -34,7 +34,7 @@ Không hỗ trợ Joomla <3; thư mục plugin WordPress không header vẫn thu
 Không truy vấn activation/database hay dữ liệu lỗ hổng, đúng chủ đích. Phạm vi và
 giới hạn cụ thể ở [JSON.md](JSON.md). `tools/test-inventory.sh` kiểm fixture vô hại,
 đối tượng filesystem gây treo, tập kiểm kê chính xác trong text/JSON và mức tăng
-hai ngân sách thời gian tuyệt đối: thời gian tối thiểu tăng không quá 150 ms so với
+hai ngân sách thời gian tuyệt đối: thời gian tối thiểu tăng không quá 250 ms so với
 Phase 2 trên cây fixture chức năng, và section 19 không quá 1,30 s trên cây lớn (600
 file PHP phụ trợ không header, 40 header plugin chính và 200 manifest Joomla). SPEC
 yêu cầu <5%; với cây quét chưa tới một giây thì đó chỉ là vài lần tạo process, nên
