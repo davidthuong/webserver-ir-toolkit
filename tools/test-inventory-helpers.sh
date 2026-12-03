@@ -264,25 +264,24 @@ sec '19. CMS AND EXTENSION INVENTORY' > /dev/null
 json_close_section
 assert_value "$JSON_STATUS" skipped inventory-no-roots-status
 grep -qF '"findings":0,"truncated":false,"inventory":0}' "$JSON_BUF"
-# Only extract the fail-closed range filter; never execute the parity scans.
-sed -n '/^# --- parity inventory filter begin ---$/,/^# --- parity inventory filter end ---$/p' \
+# Only extract the fail-closed version filter; never execute the parity scans.
+sed -n '/^# --- parity version filter begin ---$/,/^# --- parity version filter end ---$/p' \
   "$HERE/tools/test-text-parity.sh" > "$LAB/parity-filter"
 # shellcheck disable=SC1091
 . "$LAB/parity-filter"
-printf 'before\n\n===\n## 19. CMS AND EXTENSION INVENTORY\n===\nsite\n\n===\n## 18. SUMMARY\n===\nCMS sites inventoried:      1 (wordpress 1, joomla 0, drupal 0)\nafter\n' > "$LAB/new"
-strip_inventory "$LAB/new" > "$LAB/stripped"
-printf 'before\n\n===\n## 18. SUMMARY\n===\nafter\n' > "$LAB/expected"
+printf 'webshell-triage.sh  host=unit  date=example  window=30d\n## 19. CMS AND EXTENSION INVENTORY\nsite\n## 18. SUMMARY\nCMS sites inventoried:      1 (wordpress 1, joomla 0, drupal 0)\n' > "$LAB/expected"
+sed '1s/$/  version=0.2.0/' "$LAB/expected" > "$LAB/new"
+mask_version "$LAB/new" 1 > "$LAB/stripped"
 cmp "$LAB/expected" "$LAB/stripped"
-for bad in missing-summary duplicate-summary duplicate-inventory missing-cms duplicate-cms missing-blank intervening; do
+mask_version "$LAB/expected" 0 > "$LAB/stripped"
+cmp "$LAB/expected" "$LAB/stripped"
+for bad in missing duplicate malformed extra-token; do
   case "$bad" in
-    missing-summary) sed '/^## 18/d' "$LAB/new" > "$LAB/bad" ;;
-    duplicate-summary) { printf '## 18. SUMMARY\n'; cat "$LAB/new"; } > "$LAB/bad" ;;
-    duplicate-inventory) { printf '## 19. CMS AND EXTENSION INVENTORY\n'; cat "$LAB/new"; } > "$LAB/bad" ;;
-    missing-cms) sed '/^CMS sites inventoried:/d' "$LAB/new" > "$LAB/bad" ;;
-    duplicate-cms) { cat "$LAB/new"; printf 'CMS sites inventoried:      1 (wordpress 1, joomla 0, drupal 0)\n'; } > "$LAB/bad" ;;
-    missing-blank) sed '/^$/d' "$LAB/new" > "$LAB/bad" ;;
-    intervening) sed '/^site$/a ## 20. MUST NOT DISAPPEAR' "$LAB/new" > "$LAB/bad" ;;
+    missing) sed '1d' "$LAB/new" > "$LAB/bad" ;;
+    duplicate) { cat "$LAB/new"; cat "$LAB/new"; } > "$LAB/bad" ;;
+    malformed) sed '1s/version=/unexpected=/' "$LAB/new" > "$LAB/bad" ;;
+    extra-token) sed '1s/$/ unexpected/' "$LAB/new" > "$LAB/bad" ;;
   esac
-  if strip_inventory "$LAB/bad" > /dev/null 2>&1; then printf 'FAIL -- parity accepted %s\n' "$bad"; exit 1; fi
+  if mask_version "$LAB/bad" 1 > /dev/null 2>&1; then printf 'FAIL -- parity accepted %s header\n' "$bad"; exit 1; fi
 done
-printf 'PASS -- inventory parsers, sanitizer, JSON omission/order/counts/caps and fail-closed parity filter\n'
+printf 'PASS -- inventory parsers, sanitizer, JSON omission/order/counts/caps and exact version-only parity filter\n'

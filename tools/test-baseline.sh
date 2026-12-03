@@ -51,6 +51,14 @@ bash "$B" take --root "$W" --state "$ST" > "$LAB/out1" 2>&1; expect_rc "take" 0 
 bash "$B" compare --state "$ST" > "$LAB/out2" 2>&1; expect_rc "compare, unchanged" 0 $?
 grep -q '^no change' "$LAB/out2" && ok "says no change" || bad "unchanged run did not say 'no change'"
 
+echo "-- version metadata is informational; old-format baselines still compare --"
+grep -qx 'version=0.2.0' "$ST/meta" && ok 'take records the version' || bad 'missing version metadata'
+sed '/^version=/d' "$ST/meta" > "$LAB/old-meta"
+cp "$LAB/old-meta" "$ST/meta"
+bash "$B" compare --state "$ST" > "$LAB/old-compare" 2>&1; expect_rc 'old-format baseline compares clean' 0 $?
+printf 'version=0.1.0\n' >> "$ST/meta"
+bash "$B" compare --state "$ST" > "$LAB/other-version" 2>&1; expect_rc 'different version is not drift' 0 $?
+
 echo "-- one change of each kind --"
 echo '// edited' >> "$W/index.php"
 printf '<?php exit; // dropped\n' > "$W/wp-content/uploads/x.php"

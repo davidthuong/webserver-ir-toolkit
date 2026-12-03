@@ -28,11 +28,20 @@
 #     sudo bash webshell-triage.sh --checksums     # verify WP packages (slow, best check)
 #     sudo bash webshell-triage.sh --http          # also fetch each site (section 17)
 #     sudo bash webshell-triage.sh --no-nice       # do not lower priority
+#     bash webshell-triage.sh --version           # print version and exit
 #
 #  If you get "bad interpreter: ^M":  sed -i 's/\r$//' webshell-triage.sh
 # =============================================================================
 
+IR_VERSION="0.2.0"
+
 set -u
+
+# Version queries must exit before priority changes or any report/temp writes.
+if [ "${1:-}" = --version ]; then
+  printf 'webshell-triage.sh %s\n' "$IR_VERSION"
+  exit 0
+fi
 
 # --- production safety: run at the lowest CPU and I/O priority -----------------
 # This script walks every webroot on the host. On a shared server with a hundred
@@ -68,7 +77,8 @@ while [ $# -gt 0 ]; do
     --http)  DO_HTTP=1; shift ;;
     --checksums) DO_SUMS=1; shift ;;
     --no-nice)   JSON_NO_NICE=1; shift ;;          # already handled before arg parsing
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    --version) printf 'webshell-triage.sh %s\n' "$IR_VERSION"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1"; exit 1 ;;
   esac
 done
@@ -351,7 +361,8 @@ json_finish() {
   local run summary sections
   sections=$(cat "$JSON_SECTIONS") || { json_error; return 1; }
   run=$(
-    printf '{"type":"run","schema":1,"tool":"webshell-triage.sh","host":' && json_str "$HOST" || exit 1
+    printf '{"type":"run","schema":1,"tool":"webshell-triage.sh","version":' && json_str "$IR_VERSION" || exit 1
+    printf ',"host":' && json_str "$HOST" || exit 1
     printf ',"started":' && json_str "$JSON_STARTED" || exit 1
     printf ',"root":%s,"panels":' "$( [ "$(id -u)" = 0 ] && echo true || echo false )" || exit 1
     json_array "${PANELS[@]+"${PANELS[@]}"}" || exit 1
@@ -986,7 +997,7 @@ inventory_timed_run() {
 # --- inventory helpers end ---
 have() { command -v "$1" >/dev/null 2>&1 ; }
 
-log "webshell-triage.sh  host=$HOST  date=$(date)  window=${DAYS}d"
+log "webshell-triage.sh  host=$HOST  date=$(date)  window=${DAYS}d  version=$IR_VERSION"
 log "report: $OUT"
 [ -z "$JSON" ] || log "json:   $JSON"
 

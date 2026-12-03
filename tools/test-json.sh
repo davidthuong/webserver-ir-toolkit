@@ -108,13 +108,13 @@ printf 'one\ntwo' | head -n 2 > "$LAB/expected"
 cmp "$LAB/expected" "$LAB/off"
 echo 'PASS -- capped output parity, parent counts, section status, truncation boundaries'
 # Empty descriptor until final flush; no scanner startup, tree walk or fixtures.
-JSON=enabled; HOST=unit; JSON_STARTED='2026-01-01T00:00:00Z'; JSON_DAYS=30
+JSON=enabled; IR_VERSION=0.2.0; HOST=unit; JSON_STARTED='2026-01-01T00:00:00Z'; JSON_DAYS=30
 PANELS=(); ROOTS=(); EXTRA_ROOTS=(); WEBSRV=unknown
 DO_HTTP=0; DO_SUMS=0; JSON_NO_NICE=1
 exec 9> "$LAB/final.jsonl"
 [ ! -s "$LAB/final.jsonl" ]
 json_finish
-head -n 1 "$LAB/final.jsonl" | grep -qF '{"type":"run","schema":1,"tool":"webshell-triage.sh","host":"unit",'
+head -n 1 "$LAB/final.jsonl" | grep -qF '{"type":"run","schema":1,"tool":"webshell-triage.sh","version":"0.2.0","host":"unit",'
 head -n 1 "$LAB/final.jsonl" | grep -qF '"panels":[],"webserver":"unknown","roots":[],"options":{"days":30,"http":false,"checksums":false,"no_nice":true,"explicit_roots":false}'
 tail -n 1 "$LAB/final.jsonl" | grep -qF '{"type":"summary",'
 echo 'PASS -- deferred descriptor flush, run field order/options, first run and last summary'
@@ -174,6 +174,7 @@ for JSON in '' "$LAB/root/out"; do
 done
 [ "$regression_failures" -eq 0 ] || { printf 'FAIL -- %s focused regressions\n' "$regression_failures"; exit 1; }
 bash "$HERE/tools/test-json-regressions.sh"
+bash "$HERE/tools/test-measure-json.sh"
 bash "$HERE/tools/test-inventory-helpers.sh"
 printf -v ascii '%0200d' 0
 SECONDS=0

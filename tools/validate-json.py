@@ -28,7 +28,9 @@ with open(sys.argv[1], 'rb') as stream:
 assert records and records[0]['type'] == 'run', 'first record must be run'
 assert records[-1]['type'] == 'summary', 'last record must be summary'
 run, summary = records[0], records[-1]
-assert run['schema'] == 1 and 'version' not in run
+assert run['schema'] == 1 and run['version'] == '0.2.0'
+assert list(run) == ['type', 'schema', 'tool', 'version', 'host', 'started', 'root',
+                     'panels', 'webserver', 'roots', 'options'], 'run field order'
 assert isinstance(run['root'], bool)
 assert run['started'].endswith('Z') and summary['ended'].endswith('Z')
 sections = [r for r in records if r['type'] == 'section']
