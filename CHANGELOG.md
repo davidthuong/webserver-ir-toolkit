@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Phase 5: 22 actionable community seed issue drafts, offline-by-default
+  `scripts/seed-issues.sh` with label preflight and exact-title duplicate checks,
+  and an offline parser/dry-run test in the CI runner job.
+- English/Vietnamese “Your first contribution in 15 minutes” README paths for
+  field corrections and clean controls, plus a pinned Discussion draft for the
+  maintainer (Discussions must be enabled before posting).
+- Tiếng Việt (Phase 5): thêm 22 issue nháp, công cụ seed mặc định ngoại tuyến,
+  kiểm tra nhãn/trùng tiêu đề khi chủ động tạo, test parser trong CI; hướng dẫn
+  đóng góp đầu tiên EN/VI và bài Discussion nháp chưa đăng.
+
 - Phase 4: `IR_VERSION=0.2.0` and `--version` in the scanner and baseline tool;
   appended report-header version and additive schema-1 JSON run `version`.
   Baseline metadata remains informational and older states still compare clean.
@@ -70,6 +80,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Load signature-test fixtures from `signatures/` instead of inline heredocs; keep the scanner
   byte-identical and single-file, the layer 2 checks unchanged, and the 22/22 detection and
   0/24 clean-control counts. Contributors edit data, then regenerate the scanner at build time.
+
+### Fixed
+
+- Replace stale Phase 3 pending-CI wording in both ROADMAPs with the passed
+  21-section read-only proof, with and without JSON, on all six Linux environments
+  in merged Phase 3/4 CI runs; keep historical corpus and panel caveats intact.
+  Align README platform summaries with the ROADMAP's existing lab/field evidence.
+- Tiếng Việt (Phase 5): sửa câu còn chờ CI trong hai ROADMAP, dẫn bằng chứng đã
+  pass 21 section có/không JSON trên sáu môi trường; đồng bộ giới hạn nền tảng
+  trong README theo bằng chứng lab/thực tế đã ghi, không mở rộng khẳng định.
 
 ## [0.1.0] - 2026-12-02
 

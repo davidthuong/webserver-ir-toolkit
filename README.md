@@ -271,9 +271,12 @@ implants and a competent attacker who cleaned up after themselves will not appea
 unexpected UID 0 account exists, or `rpm -Va` reports modified system binaries, the correct
 response is a rebuild on fresh infrastructure. See PLAYBOOK Phase 0.
 
-**Tested on** CentOS 7 / RHEL-family with DirectAdmin and Plesk, Apache and OpenLiteSpeed.
-cPanel, nginx, LiteSpeed Enterprise, CyberPanel and Debian/Ubuntu paths are implemented from
-documentation rather than verified in the field — corrections welcome, see
+**Coverage is not uniform.** CentOS 7, DirectAdmin and OpenLiteSpeed have historical
+field evidence. Apache, Plesk, cPanel, CyberPanel and Virtualmin have version-specific
+lab evidence, not compromised-host verification. Standalone nginx and LiteSpeed
+Enterprise remain documentation-only; Debian/Ubuntu have CI and healthy-host evidence,
+not compromised-host package/log-path verification. See the exact versions, checks and
+limits in [ROADMAP.md](ROADMAP.md#platform-coverage). Corrections welcome via
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
@@ -302,6 +305,53 @@ Check `git status` before every commit.
 ---
 
 ## Contributing
+
+### Your first contribution in 15 minutes
+
+Choose one small path; no incident data or malware is needed. Browse
+[good first issues](https://github.com/davidthuong/webserver-ir-toolkit/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
+or [field corrections](https://github.com/davidthuong/webserver-ir-toolkit/issues?q=is%3Aopen+label%3Afield-correction).
+Drafts awaiting maintainer publication are in [docs/seed-issues.md](docs/seed-issues.md).
+
+**A. Verify one path on a stack you run.** Pick a `field-correction` issue and read
+the scanner section it names. On a host you administer, collect only filesystem
+metadata and the OS/panel/web-server versions; the issue lists the stack-specific
+paths. For example:
+
+```bash
+grep '^PRETTY_NAME=' /etc/os-release
+ls -ld /etc/nginx /usr/local/lsws /usr/local/hestia /var/log/nginx /var/log/apache2
+# Replace these placeholders locally with your actual config, root and log paths:
+stat -c '%F %a %s %n' /path/to/config /path/to/document-root /path/to/access.log
+```
+
+Missing paths and permission errors are useful evidence too. Do not install
+packages, restart services, run the scanner or plant lab fixtures just to report
+a path. On a suspect host, use trusted tools under your incident procedure.
+Remove real hostnames, IPs, user/domain names and identifying path parts from the
+output; never post config contents, site data, log records, cron commands or keys.
+Use the [field-correction form](https://github.com/davidthuong/webserver-ir-toolkit/issues/new?template=field-correction.yml)
+with the version, assumed versus observed path, redacted `ls -ld`/`stat` output and
+how verified; reference the starter issue. A correction need not be a code PR.
+
+**B. Add one clean control, without changing detection.** Read
+[SIGNATURES.md](docs/en/SIGNATURES.md#a-good-clean-control), choose a legitimate near
+miss for an existing `signatures/NNN-*.sig`, and copy only the `--- clean:` block
+structure from `signatures/_template.sig` into that file before `--- end`. Use a
+unique fixture basename, retain all existing controls, and name software, exact
+version and relative source path in a comment when known. Do not copy the whole
+template over a numbered signature or add PHP fixture files to the checkout.
+Then, from the checkout root:
+
+```bash
+bash tools/build-signatures.sh --check
+bash tools/test-signatures.sh --patterns-only -v
+```
+
+Open a PR with the near-miss rationale and **detected/total** and **clean
+flagged/total** output. A clean control must match none of the shipped patterns.
+These two commands do not run the scanner; CI runs the remaining full Linux tests.
+Never run the full fixture tests on a workstation with endpoint antivirus.
 
 Same-repo non-draft PRs get AI review comments automatically; fork PRs only after
 a maintainer adds `ai-review`. Bots never push or approve; missing optional

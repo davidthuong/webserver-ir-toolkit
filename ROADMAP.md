@@ -18,7 +18,8 @@ and is read-only by construction. [tools/verify-readonly.sh](tools/verify-readon
 tests that property; its Phase 3 fixture now exercises all three CMS families.
 [tools/test-signatures.sh](tools/test-signatures.sh) tests the pattern set.
 Documentation is maintained in English and Vietnamese with parity. Historical
-measurements below remain historical; Phase 3 end-to-end results require its CI run.
+measurements below remain historical; the merged Phase 3 and Phase 4 CI runs passed
+the 21-section read-only proof, with and without `--json`, on all six Linux environments.
 
 ### Implemented: CMS and extension inventory
 
@@ -41,8 +42,9 @@ headerless PHP helpers plus 40 plugin headers and 200 Joomla manifests). SPEC as
 for <5%; on a tree that scans in under a second that is a few process spawns, so the
 maintainer chose absolute budgets. Both ratios are still printed. Seven alternating runs
 each, reduced to five when the first pair projects the test over eight minutes;
-section 19 times are printed separately. Wired into all six Linux CI environments.
-Until CI runs, that acceptance is not claimed.
+section 19 times are printed separately. The inventory and runtime-budget checks
+passed in all six Linux CI environments in the merged Phase 3 and Phase 4 runs
+linked below. This is synthetic-fixture acceptance, not control-panel verification.
 
 ### Detection, and how it was measured
 
@@ -56,7 +58,7 @@ Until CI runs, that acceptance is not claimed.
 | Generic detection thresholds | separates cleanly | Measured: a malicious payload carried a 56,030-char base64 run against 1,467 for a legitimately embedded icon |
 | Joomla core integrity (`--checksums`) | 5/5 tampered files reported, 0 false reports on three untouched releases | Lab: untouched Joomla 3.10.12, 5.3.4 and 6.2.0 releases gave 0 modified / 0 added; a 6.2.0 site with a modified core PHP file, modified core JS, and PHP dropped into a core component directory, the site root and `libraries/vendor` had all five reported, while `configuration.php`, the runtime `autoload_psr4.php`, a third-party component and plugin, and page cache were not. A non-existent version was reported as not verified |
 | Baseline drift (`tools/baseline.sh`) | every change kind reported; churn and unchanged files not | `tools/test-baseline.sh`, in CI on six Linux environments: modified, new, removed and re-permissioned PHP, PHP two levels into a cache directory, `.htaccess`, a crontab, a unit enabled by a new symlink and a retargeted symlink are all reported in the priority group; a new image in the secondary group; non-PHP cache churn and unchanged files are not reported. On a real Virtualmin host an immediate compare was clean and a dropped PHP file was reported. The test caught a defect before release: exclusions matched the whole path, so a webroot under any directory called `tmp` lost every non-PHP file |
-| Read-only guarantee | PASS (historical, through Phase 2) | Full 20-section run over a fixture tree; sha256, permissions and directory listing identical before and after. Phase 3 extends the same proof to 21 sections and CMS metadata; its CI result is not yet asserted here |
+| Read-only guarantee | **PASS — 21 sections, with and without `--json`, on all six Linux CI environments** | `tools/verify-readonly.sh` runs the full scanner over a fixture tree including all three CMS families; sha256, permissions and directory listing are identical before and after. Merged Phase 3/4 CI runs linked below passed this proof; only the named report/JSON outputs are allowed. Synthetic trees do not verify panel paths |
 
 These rows are not the same claim. The two corpus rows are the only measurement against a large
 body of real malware and real clean code, and they are the honest headline: roughly a third of
@@ -69,13 +71,17 @@ recognise the malware. The field row is what one real incident's malware did onc
 row is what anyone can re-run after changing a pattern. The corpora are not in this repository,
 which does not carry malware; the sources and method above are enough to rebuild them.
 
-Both self-checks run in [CI](.github/workflows/tests.yml) on every push and pull request: on
+The self-checks run in [CI](.github/workflows/tests.yml) on every push and pull request: on
 an Ubuntu runner as root, and inside CentOS 7, AlmaLinux 8 and 9, Debian 12 and Ubuntu 24.04
 containers. That is where the end-to-end layer of the signature test — the one that runs the
 scanner and reads the report back — first met `webshell-triage.sh` itself rather than a stub
 that fabricates a report. Through Phase 2, all six completed the then-20 sections
-and named every fixture. Phase 3 adds section 19; its new 21-section proof and
-inventory/runtime acceptance must be checked in this branch's CI.
+and named every fixture. Phase 3 added section 19. The merged
+[Phase 3 CI run 47019744704](https://github.com/davidthuong/webserver-ir-toolkit/actions/runs/47019744704)
+and [Phase 4 CI run 47027015901](https://github.com/davidthuong/webserver-ir-toolkit/actions/runs/47027015901)
+passed all six environments, including `tools/verify-readonly.sh`'s 21-section proof
+with and without `--json` and the inventory/runtime acceptance checks. Those are
+recorded CI results, not a new corpus measurement or compromised-host panel evidence.
 
 What a green run does not cover, stated in the spirit of the rest of this document: anything
 shaped like a control panel. No runner has DirectAdmin, Plesk or cPanel installed, so CI

@@ -17,7 +17,8 @@ và **chỉ đọc** theo thiết kế. [tools/verify-readonly.sh](../../tools/v
 kiểm thuộc tính đó; fixture Phase 3 nay đọc cả ba họ CMS.
 [tools/test-signatures.sh](../../tools/test-signatures.sh) kiểm bộ pattern.
 Tài liệu duy trì song song tiếng Anh và tiếng Việt. Các phép đo lịch sử bên dưới
-vẫn là lịch sử; kết quả đầu-cuối Phase 3 phải chờ lần chạy CI của phase này.
+vẫn là lịch sử; CI Phase 3 và Phase 4 đã merge đều pass phép kiểm chỉ đọc đủ 21
+section, có và không có `--json`, trên cả sáu môi trường Linux.
 
 ### Đã triển khai: kiểm kê CMS và extension
 
@@ -40,8 +41,9 @@ file PHP phụ trợ không header, 40 header plugin chính và 200 manifest Joo
 yêu cầu <5%; với cây quét chưa tới một giây thì đó chỉ là vài lần tạo process, nên
 người bảo trì chọn ngân sách tuyệt đối. Cả hai tỉ lệ vẫn được in ra. Bảy lần xen kẽ mỗi bản,
 giảm xuống năm nếu cặp chạy đầu dự báo bài test vượt tám phút; in riêng thời gian
-section 19. Đã nối vào cả sáu môi trường Linux CI. Chưa chạy CI thì chưa khẳng định
-đạt tiêu chí này.
+section 19. Kiểm kê và ngân sách thời gian đã pass trên cả sáu môi trường Linux CI
+trong các lần chạy Phase 3 và Phase 4 đã merge, được dẫn bên dưới. Đây là nghiệm
+thu trên fixture tổng hợp, không phải kiểm chứng đường dẫn control panel.
 
 ### Khả năng phát hiện, và cách đo
 
@@ -55,7 +57,7 @@ section 19. Đã nối vào cả sáu môi trường Linux CI. Chưa chạy CI t
 | Ngưỡng phát hiện tổng quát | Phân biệt rõ | Đo thật: payload độc có chuỗi base64 **56.030** ký tự, icon nhúng hợp lệ **1.467** |
 | Toàn vẹn core Joomla (`--checksums`) | Báo đủ 5/5 file bị cài cắm, 0 báo sai trên ba bản phát hành nguyên vẹn | Lab: Joomla 3.10.12, 5.3.4 và 6.2.0 nguyên bản cho 0 sửa / 0 thêm; một site 6.2.0 có file PHP core bị sửa, JS core bị sửa, và PHP thả vào thư mục component của core, thư mục gốc và `libraries/vendor` bị báo đủ cả năm, trong khi `configuration.php`, `autoload_psr4.php` do Joomla tự sinh, một component và một plugin bên thứ ba, và cache trang không bị báo. Một phiên bản không tồn tại bị ghi là chưa kiểm |
 | Baseline drift (`tools/baseline.sh`) | báo đủ mọi loại thay đổi; không báo file rác trong cache hay file không đổi | `tools/test-baseline.sh`, chạy trong CI trên sáu môi trường Linux: PHP bị sửa, mới, bị xoá và đổi quyền, PHP nằm sâu hai cấp trong thư mục cache, `.htaccess`, một crontab, một unit được bật bằng symlink mới và một symlink bị đổi đích đều được báo ở nhóm ưu tiên; một ảnh mới ở nhóm thứ yếu; file không phải PHP thay đổi trong cache và file không đổi không bị báo. Trên một host Virtualmin thật, so sánh ngay sau khi lấy baseline cho kết quả sạch, và một file PHP thả vào được báo. Bài test bắt được một lỗi trước khi phát hành: quy tắc loại trừ khớp cả đường dẫn đầy đủ, nên webroot nằm dưới bất kỳ thư mục nào tên `tmp` mất hết file không phải PHP |
-| Đảm bảo chỉ đọc | PASS (lịch sử, tới Phase 2) | Chạy trọn 20 section trên cây thử; sha256, quyền và danh sách file giống hệt trước/sau. Phase 3 mở rộng phép kiểm này tới 21 section và metadata CMS; chưa khẳng định kết quả CI của phase này ở đây |
+| Đảm bảo chỉ đọc | **PASS — 21 section, có và không có `--json`, trên cả sáu môi trường Linux CI** | `tools/verify-readonly.sh` chạy trọn scanner trên cây fixture gồm cả ba họ CMS; sha256, quyền và danh sách file giống hệt trước/sau. Các lần CI Phase 3/4 đã merge dẫn bên dưới đều pass; chỉ cho phép đầu ra report/JSON đã chỉ định. Cây tổng hợp không kiểm chứng đường dẫn panel |
 
 Các dòng này **không** nói cùng một điều. Hai dòng bộ mẫu công khai là phép đo duy nhất trên một
 lượng lớn mã độc thật và code sạch thật, và đó là con số trung thực nhất: khoảng một phần ba
@@ -68,13 +70,18 @@ kết quả mã độc của một vụ thật, một lần; dòng hồi quy là
 pattern. Các bộ mẫu không nằm trong repo này, vì repo không chứa mã độc; nguồn và phương pháp ở
 trên đủ để dựng lại.
 
-Cả hai bài tự kiểm chạy trong [CI](../../.github/workflows/tests.yml) ở mỗi lần push và mỗi
+Các bài tự kiểm chạy trong [CI](../../.github/workflows/tests.yml) ở mỗi lần push và mỗi
 pull request: trên runner Ubuntu với quyền root, và trong container CentOS 7, AlmaLinux 8 và 9,
 Debian 12, Ubuntu 24.04. Đó là nơi lớp đầu-cuối của bài test signature — lớp chạy scanner rồi
 đọc ngược report — lần đầu chạy với chính `webshell-triage.sh` thay vì một scanner giả sinh ra
 report. Tới Phase 2, cả sáu môi trường đã chạy trọn 20 section khi đó và report gọi
-tên đủ mọi fixture. Phase 3 thêm section 19; phép kiểm 21 section mới và tiêu chí
-kiểm kê/thời gian phải được đối chiếu trong CI của nhánh này.
+tên đủ mọi fixture. Phase 3 đã thêm section 19.
+[CI Phase 3 lần 47019744704](https://github.com/davidthuong/webserver-ir-toolkit/actions/runs/47019744704)
+và [CI Phase 4 lần 47027015901](https://github.com/davidthuong/webserver-ir-toolkit/actions/runs/47027015901)
+đã merge đều pass cả sáu môi trường, gồm phép kiểm chỉ đọc 21 section của
+`tools/verify-readonly.sh` có/không `--json` và nghiệm thu kiểm kê/ngân sách thời gian.
+Đó là kết quả CI đã ghi nhận, không phải phép đo corpus mới hay bằng chứng trên
+host bị chiếm cho các panel.
 
 Điều một lần chạy xanh **không** chứng minh, nói rõ đúng tinh thần của tài liệu này: bất cứ thứ
 gì liên quan tới control panel. Không runner nào cài DirectAdmin, Plesk hay cPanel, nên CI chỉ
