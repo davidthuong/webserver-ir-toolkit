@@ -150,6 +150,11 @@ A maintainer setting up their own fork adds `OPENAI_API_KEY` and/or
 `ANTHROPIC_API_KEY` as Actions secrets, then runs `bash scripts/labels.sh` when
 ready to create labels. Each missing secret produces a notice and a successful
 skip, with no comment for that model. Do not paste keys into issues or workflows.
+To send Codex through a self-hosted Responses API endpoint instead of OpenAI's,
+add the full URL (ending in `/v1/responses`, reachable from GitHub runners) as the
+secret `OPENAI_RESPONSES_ENDPOINT`. Keep it a secret: public logs print action
+inputs. `OPENAI_API_KEY` then holds that endpoint's Bearer key, and the optional
+repository variable `CODEX_MODEL` names a model it serves.
 The model jobs have read-only GitHub permissions; a separate job with no API
 secrets filters credential-shaped output, renders plain text and posts comments.
 Withheld/invalid/oversized output is a notice, never a clean review verdict. Keep
@@ -165,7 +170,11 @@ người duyệt và CI. Review chỉ có diff nên không xem được ngữ c�
 Người bảo trì fork riêng thêm secret Actions `OPENAI_API_KEY` và/hoặc
 `ANTHROPIC_API_KEY`, rồi chạy `bash scripts/labels.sh` khi sẵn sàng tạo nhãn. Thiếu
 secret nào thì in thông báo và bỏ qua thành công, không đăng nhận xét của model
-đó. Không dán key vào issue hay workflow. Job model chỉ có quyền GitHub đọc; job
+đó. Không dán key vào issue hay workflow. Muốn Codex đi qua endpoint Responses API tự
+host thay vì OpenAI, thêm URL đầy đủ (đuôi `/v1/responses`, runner GitHub gọi tới
+được) làm secret `OPENAI_RESPONSES_ENDPOINT`. Để ở Secrets vì log công khai in giá
+trị input. Khi đó `OPENAI_API_KEY` là Bearer key của endpoint đó; biến repo tùy chọn
+`CODEX_MODEL` ghi tên model endpoint phục vụ. Job model chỉ có quyền GitHub đọc; job
 riêng không có API secret lọc đầu ra giống thông tin xác thực, hiển thị văn bản
 thuần và đăng nhận xét. Đầu ra bị giữ lại/sai dạng/quá lớn không phải kết luận
 review sạch. Không bật debug Actions hay toàn bộ đầu ra model với diff không tin cậy.

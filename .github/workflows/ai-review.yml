@@ -146,6 +146,12 @@ jobs:
         uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1.14
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          # Optional self-hosted Responses API endpoint (full URL ending in
+          # /v1/responses). A secret, not a variable: public logs print inputs.
+          # Empty = OpenAI's default endpoint.
+          responses-api-endpoint: ${{ secrets.OPENAI_RESPONSES_ENDPOINT }}
+          # Optional model name the endpoint serves; empty = Codex default.
+          model: ${{ vars.CODEX_MODEL }}
           prompt-file: .review-prompt
           permission-profile: ':read-only'
 
