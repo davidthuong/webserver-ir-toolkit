@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 
 - Phase 5: 22 actionable community seed issue drafts, offline-by-default
@@ -24,7 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Baseline metadata remains informational and older states still compare clean.
 - SHA-pinned release workflow, reusable full Linux test matrix, text-only version/
   tag/CHANGELOG gate, checksummed assets and SLSA build provenance via `actions/attest`.
-  Release preparation remains under [Unreleased] until the maintainer approves it.
 - Comment-only AI review: automatic same-repo non-draft PRs, maintainer-labelled
   fork PRs, default-branch/diff-only inputs, read-only model jobs and a separate
   no-API-secrets posting job with a conservative credential-shaped-output filter.
@@ -34,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tiếng Việt (Phase 4): thêm `IR_VERSION=0.2.0`/`--version`, version cuối header và
   trường JSON `version` bổ sung trong schema 1; baseline cũ vẫn so sánh được.
   Thêm workflow phát hành ghim SHA, đủ test Linux, gate tag/CHANGELOG, checksum và
-  provenance; vẫn giữ [Unreleased] cho tới khi người bảo trì duyệt chuẩn bị release.
+  provenance.
   Review AI chỉ nhận xét, fork phải gắn nhãn; tách job model quyền đọc khỏi job đăng
   không có API secret, lọc đầu ra giống key. Thêm công cụ đo ngoại tuyến, kiểm JSON
   fail-closed, test tổng hợp và tài liệu đo EN/VI nêu rõ phần lịch sử thiếu phiên bản.
@@ -146,5 +147,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whenever a webroot was beneath a directory named `tmp`. (#3)
 - Replace a real account name in a code-comment example with a placeholder. (#4)
 
-[Unreleased]: https://github.com/davidthuong/webserver-ir-toolkit/compare/7b14b413ac8f8a3a63c4481fbcbffa39d7231235...HEAD
+[Unreleased]: https://github.com/davidthuong/webserver-ir-toolkit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/davidthuong/webserver-ir-toolkit/compare/7b14b413ac8f8a3a63c4481fbcbffa39d7231235...v0.2.0
 [0.1.0]: https://github.com/davidthuong/webserver-ir-toolkit/commits/7b14b413ac8f8a3a63c4481fbcbffa39d7231235
