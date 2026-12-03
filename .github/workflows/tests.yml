@@ -82,6 +82,9 @@ jobs:
           bash .github/scripts/run-and-annotate.sh "signature build / runner"
           bash tools/build-signatures.sh --check
 
+      - name: seed issue parser and offline dry-run (no GitHub calls)
+        run: bash tools/test-seed-issues.sh
+
       - name: deployed versions agree (read as text)
         run: bash tools/check-version.sh
 
