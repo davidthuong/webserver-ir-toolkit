@@ -37,4 +37,4 @@ lbl 'webserver:nginx' '006b75' 'nginx paths and behavior / Đường dẫn và h
 lbl 'webserver:litespeed' '006b75' 'LiteSpeed editions and behavior / Phiên bản và hành vi LiteSpeed'
 lbl 'docs:vi' '0075ca' 'Vietnamese documentation / Tài liệu tiếng Việt'
 lbl 'docs:en' '0075ca' 'English documentation / Tài liệu tiếng Anh'
-lbl 'ai-review' 'c5def5' 'Maintainer-requested AI review / Đánh giá AI do người duy trì yêu cầu'
+lbl 'ai-review' 'c5def5' 'Opt-in AI comments for fork PRs / Bật nhận xét AI cho PR từ fork'
