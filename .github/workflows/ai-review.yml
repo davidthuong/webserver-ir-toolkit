@@ -143,7 +143,7 @@ jobs:
       - name: Codex produces text only
         id: review
         if: steps.credential.outputs.available == 'true'
-        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1.14
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           # Optional self-hosted Responses API endpoint (full URL ending in
